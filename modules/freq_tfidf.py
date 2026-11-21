@@ -1,0 +1,318 @@
+"""
+단어 빈도, TF-IDF 및 워드클라우드 모듈 (modules/freq_tfidf.py)
+
+기능:
+1. 단순 출현 빈도(TF) 산출 및 순위 계산
+2. 수식 기반 TF-IDF 계산:
+   - scikit-learn 설치 시: TfidfVectorizer 활용
+   - scikit-learn 미설치 시: 순수 Python/Numpy 기반 자체 수식 엔진으로 자동 Fallback (무중단 보장)
+   - Sublinear TF: 1 + log(tf) (tf > 0)
+   - Smooth IDF: log((1 + N) / (1 + df)) + 1
+3. st.data_editor 연동을 위한 대화형 도메인 보정 기능
+4. 2종 워드클라우드 생성 (출현 빈도 기반 vs 도메인 보정 TF-IDF 가중치 기반)
+"""
+
+import math
+from typing import List, Dict, Tuple, Optional, Any
+from collections import Counter
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# scikit-learn 선택적 임포트 (미설치 시 순수 파이썬 내장 수식으로 Fallback)
+try:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    _SKLEARN_AVAILABLE = True
+except ImportError:
+    TfidfVectorizer = None
+    _SKLEARN_AVAILABLE = False
+
+# wordcloud 선택적 임포트
+try:
+    from wordcloud import WordCloud
+    _WORDCLOUD_AVAILABLE = True
+except ImportError:
+    WordCloud = None
+    _WORDCLOUD_AVAILABLE = False
+
+from modules.font_manager import get_font_path, get_font_properties
+
+
+def _compute_tfidf_fallback(
+    doc_tokens: List[List[str]],
+    min_df: int = 1,
+    sublinear_tf: bool = True,
+    smooth_idf: bool = True,
+    excluded_keywords: Optional[List[str]] = None,
+    domain_weights: Optional[Dict[str, float]] = None,
+) -> Tuple[pd.DataFrame, Dict[str, float]]:
+    """
+    scikit-learn 미설치 환경에서도 동일하게 작동하는 순수 Python/Numpy 기반 TF-IDF 수식 엔진입니다.
+    """
+    excluded_set = set(excluded_keywords or [])
+    domain_weights = domain_weights or {}
+
+    filtered_docs = []
+    for tokens in doc_tokens:
+        f_tokens = [t for t in tokens if t not in excluded_set]
+        if f_tokens:
+            filtered_docs.append(f_tokens)
+
+    N = len(filtered_docs)
+    if N == 0:
+        cols = ["순위", "키워드", "TF-IDF(평균)", "도메인 가중치", "보정 TF-IDF", "TF-IDF(최대)", "문서출현수(DF)"]
+        return pd.DataFrame(columns=cols), {}
+
+    # 단어별 문서 빈도(DF) 및 코퍼스 내 단어 집합 구축
+    df_counts = Counter()
+    for doc in filtered_docs:
+        unique_in_doc = set(doc)
+        for w in unique_in_doc:
+            df_counts[w] += 1
+
+    # min_df 필터링
+    valid_words = sorted([w for w, cnt in df_counts.items() if cnt >= min_df])
+    if not valid_words:
+        cols = ["순위", "키워드", "TF-IDF(평균)", "도메인 가중치", "보정 TF-IDF", "TF-IDF(최대)", "문서출현수(DF)"]
+        return pd.DataFrame(columns=cols), {}
+
+    # Smooth IDF 계산: log((1 + N) / (1 + df)) + 1
+    idf_dict = {}
+    for w in valid_words:
+        df_val = df_counts[w]
+        idf_dict[w] = (math.log((1 + N) / (1 + df_val)) + 1.0) if smooth_idf else (math.log(N / df_val) + 1.0)
+
+    # 각 문서별 TF-IDF 벡터 계산 및 L2 정규화
+    doc_tfidf_vectors = []
+    for doc in filtered_docs:
+        tf_counter = Counter(doc)
+        vec = {}
+        sum_sq = 0.0
+        for w in valid_words:
+            raw_tf = tf_counter[w]
+            if raw_tf > 0:
+                tf_val = (1.0 + math.log(raw_tf)) if sublinear_tf else float(raw_tf)
+                tfidf_raw = tf_val * idf_dict[w]
+                vec[w] = tfidf_raw
+                sum_sq += tfidf_raw ** 2
+            else:
+                vec[w] = 0.0
+
+        # L2 정규화
+        norm = math.sqrt(sum_sq)
+        if norm > 0:
+            for w in valid_words:
+                vec[w] = vec[w] / norm
+        doc_tfidf_vectors.append(vec)
+
+    # 단어별 평균 TF-IDF, 최대 TF-IDF 집계
+    rows = []
+    adjusted_dict = {}
+
+    for w in valid_words:
+        scores = [doc_vec[w] for doc_vec in doc_tfidf_vectors]
+        mean_val = round(float(np.mean(scores)), 4)
+        max_val = round(float(np.max(scores)), 4)
+        df_cnt = int(df_counts[w])
+        w_domain = float(domain_weights.get(w, 1.0))
+        adj_score = round(mean_val * w_domain, 4)
+
+        rows.append({
+            "키워드": w,
+            "TF-IDF(평균)": mean_val,
+            "도메인 가중치": w_domain,
+            "보정 TF-IDF": adj_score,
+            "TF-IDF(최대)": max_val,
+            "문서출현수(DF)": df_cnt,
+        })
+        adjusted_dict[w] = max(0.0, adj_score)
+
+    df_result = pd.DataFrame(rows).sort_values(by="보정 TF-IDF", ascending=False).reset_index(drop=True)
+    df_result.insert(0, "순위", range(1, len(df_result) + 1))
+
+    return df_result, adjusted_dict
+
+
+def compute_tfidf(
+    doc_tokens: List[List[str]],
+    min_df: int = 1,
+    sublinear_tf: bool = True,
+    smooth_idf: bool = True,
+    excluded_keywords: Optional[List[str]] = None,
+    domain_weights: Optional[Dict[str, float]] = None,
+) -> Tuple[pd.DataFrame, Dict[str, float]]:
+    """
+    수식 기반 TF-IDF를 계산하고 도메인 가중치를 적용한 데이터프레임과 점수 딕셔너리를 반환합니다.
+    scikit-learn이 없을 경우 순수 파이썬 자체 수식 엔진으로 자동 전환되어 정상 구동됩니다.
+    """
+    if not _SKLEARN_AVAILABLE:
+        return _compute_tfidf_fallback(
+            doc_tokens,
+            min_df=min_df,
+            sublinear_tf=sublinear_tf,
+            smooth_idf=smooth_idf,
+            excluded_keywords=excluded_keywords,
+            domain_weights=domain_weights,
+        )
+
+    excluded_set = set(excluded_keywords or [])
+    domain_weights = domain_weights or {}
+
+    corpus = []
+    for tokens in doc_tokens:
+        filtered = [t for t in tokens if t not in excluded_set]
+        if filtered:
+            corpus.append(" ".join(filtered))
+
+    if not corpus:
+        cols = ["순위", "키워드", "TF-IDF(평균)", "도메인 가중치", "보정 TF-IDF", "TF-IDF(최대)", "문서출현수(DF)"]
+        return pd.DataFrame(columns=cols), {}
+
+    vectorizer = TfidfVectorizer(
+        tokenizer=lambda x: x.split(),
+        preprocessor=lambda x: x,
+        token_pattern=None,
+        min_df=min_df,
+        sublinear_tf=sublinear_tf,
+        smooth_idf=smooth_idf,
+    )
+
+    tfidf_matrix = vectorizer.fit_transform(corpus)
+    feature_names = vectorizer.get_feature_names_out()
+
+    mean_scores = np.asarray(tfidf_matrix.mean(axis=0)).ravel()
+    max_scores = np.asarray(tfidf_matrix.max(axis=0).toarray()).ravel()
+    df_counts = np.asarray((tfidf_matrix > 0).sum(axis=0)).ravel()
+
+    rows = []
+    adjusted_dict = {}
+
+    for word, mean_val, max_val, df_cnt in zip(feature_names, mean_scores, max_scores, df_counts):
+        mean_round = round(float(mean_val), 4)
+        max_round = round(float(max_val), 4)
+        w_domain = float(domain_weights.get(word, 1.0))
+        adj_score = round(mean_round * w_domain, 4)
+
+        rows.append({
+            "키워드": word,
+            "TF-IDF(평균)": mean_round,
+            "도메인 가중치": w_domain,
+            "보정 TF-IDF": adj_score,
+            "TF-IDF(최대)": max_round,
+            "문서출현수(DF)": int(df_cnt),
+        })
+        adjusted_dict[word] = max(0.0, adj_score)
+
+    df_result = pd.DataFrame(rows).sort_values(by="보정 TF-IDF", ascending=False).reset_index(drop=True)
+    df_result.insert(0, "순위", range(1, len(df_result) + 1))
+
+    return df_result, adjusted_dict
+
+
+def apply_domain_adjustments(
+    tfidf_df: pd.DataFrame,
+    edited_df: pd.DataFrame,
+) -> Tuple[pd.DataFrame, Dict[str, float]]:
+    """
+    st.data_editor에서 사용자가 수정한 도메인 가중치 열을 반영하여
+    보정 TF-IDF를 재계산하고 순위를 갱신합니다.
+    """
+    df = edited_df.copy()
+
+    df["도메인 가중치"] = pd.to_numeric(df["도메인 가중치"], errors="coerce").fillna(1.0)
+    df["보정 TF-IDF"] = (df["TF-IDF(평균)"] * df["도메인 가중치"]).round(4)
+
+    df = df.sort_values(by="보정 TF-IDF", ascending=False).reset_index(drop=True)
+    df["순위"] = range(1, len(df) + 1)
+
+    adjusted_dict = {}
+    for _, row in df.iterrows():
+        adjusted_dict[str(row["키워드"])] = max(0.0, float(row["보정 TF-IDF"]))
+
+    return df, adjusted_dict
+
+
+def generate_wordcloud_figure(
+    word_weights: Dict[str, float],
+    title: str = "워드클라우드",
+    colormap: str = "Blues",
+    width: int = 800,
+    height: int = 450,
+    background_color: str = "white",
+    max_words: int = 100,
+) -> plt.Figure:
+    """
+    단어 가중치 딕셔너리를 기반으로 한글 워드클라우드 Matplotlib Figure를 생성합니다.
+    WordCloud 패키지가 없을 경우 깔끔한 텍스트 바 차트로 대체 렌더링합니다.
+    """
+    font_path = get_font_path()
+    font_prop = get_font_properties()
+
+    valid_weights = {k: v for k, v in word_weights.items() if v > 0}
+
+    if not valid_weights:
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.text(0.5, 0.5, "표시할 가중 키워드가 없습니다.", ha="center", va="center", fontproperties=font_prop, fontsize=12)
+        ax.axis("off")
+        return fig
+
+    # WordCloud 미설치 시 Matplotlib 가로 바 차트로 대체
+    if not _WORDCLOUD_AVAILABLE or WordCloud is None:
+        sorted_top = sorted(valid_weights.items(), key=lambda x: x[1], reverse=True)[:15]
+        words = [x[0] for x in sorted_top][::-1]
+        vals = [x[1] for x in sorted_top][::-1]
+        fig, ax = plt.subplots(figsize=(7, 4.5), dpi=130)
+        ax.barh(words, vals, color="#3B82F6")
+        ax.set_title(f"{title} (WordCloud 대체 바 차트)", fontproperties=font_prop, fontsize=12, weight="bold")
+        for label in ax.get_yticklabels():
+            label.set_fontproperties(font_prop)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        fig.tight_layout()
+        return fig
+
+    wc = WordCloud(
+        font_path=font_path if font_path else None,
+        width=width,
+        height=height,
+        background_color=background_color,
+        colormap=colormap,
+        max_words=max_words,
+        prefer_horizontal=0.9,
+        random_state=42,
+    )
+    wc.generate_from_frequencies(valid_weights)
+
+    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=150)
+    ax.imshow(wc, interpolation="bilinear")
+    ax.set_title(title, fontproperties=font_prop, fontsize=13, weight="bold", pad=12)
+    ax.axis("off")
+    fig.tight_layout()
+
+    return fig
+
+
+def generate_dual_wordclouds(
+    freq_dict: Dict[str, int],
+    tfidf_dict: Dict[str, float],
+    top_n: int = 80,
+) -> Tuple[plt.Figure, plt.Figure]:
+    """
+    빈도 기반 워드클라우드와 (도메인 보정) TF-IDF 기반 워드클라우드 2종을 생성하여 반환합니다.
+    """
+    sorted_freq = dict(sorted(freq_dict.items(), key=lambda x: x[1], reverse=True)[:top_n])
+    sorted_tfidf = dict(sorted(tfidf_dict.items(), key=lambda x: x[1], reverse=True)[:top_n])
+
+    fig_freq = generate_wordcloud_figure(
+        sorted_freq,
+        title="[유형 1] 출현 빈도(Frequency) 기반 워드클라우드",
+        colormap="Blues",
+    )
+
+    fig_tfidf = generate_wordcloud_figure(
+        sorted_tfidf,
+        title="[유형 2] 도메인 보정 TF-IDF 가중치 기반 워드클라우드",
+        colormap="viridis",
+    )
+
+    return fig_freq, fig_tfidf

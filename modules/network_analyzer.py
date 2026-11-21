@@ -1,0 +1,521 @@
+"""
+키워드 의미 연결망 및 CNM 군집 분석 모듈 (modules/network_analyzer.py)
+
+기능:
+1. 상위 50개 키워드 기반 동출현(Co-occurrence) 행렬 및 무향 가중치 그래프 생성
+2. 3대 중심성(연결, 매개, 근접) 산출 및 정렬 테이블 생성
+3. 데이터 기반 100% 동적 [군집 명칭] 및 [심층 분석 내용] 도출
+4. 데이터 값 및 분석값 기반 차등화된 3종 종합 시각화:
+   - ① 전체 Spring Layout 네트워크 그래프 (중심성·빈도 비례 노드/엣지 차등화)
+   - ② CNM 군집별 유도 서브그래프 그리드 (군집 내 허브 단어 가중치 차등화)
+   - ③ 군집 간 상호연결 메타 그래프 (총 빈도/단어수 비례 원 크기, 연결 강도 비례 선 굵기·스타일, 한글 폰트 완벽 지원)
+"""
+
+from typing import List, Dict, Tuple, Optional, Any, Set
+from collections import Counter
+from itertools import combinations
+import numpy as np
+import pandas as pd
+import networkx as nx
+from networkx.algorithms.community import greedy_modularity_communities
+import matplotlib.pyplot as plt
+
+from modules.font_manager import get_font_properties, setup_korean_font
+
+
+def generate_community_interpretation(comm_words: List[str], comm_total_freq: int = 0) -> Tuple[str, str]:
+    """
+    특정 도메인에 종속되지 않고, 업로드된 데이터 내 해당 군집의 상위 핵심 어휘들의
+    연결 구조와 빈도 가중치를 바탕으로 100% 동적으로 군집 명칭과 구조적 맥락을 합성합니다.
+    """
+    if not comm_words:
+        return "미분류 군집", "소속 단어가 존재하지 않습니다."
+
+    top_w = comm_words[:5]
+    n_words = len(comm_words)
+    freq_str = f"총 {comm_total_freq:,}회 출현" if comm_total_freq > 0 else ""
+
+    if n_words >= 4:
+        name = f"[{top_w[0]} · {top_w[1]}] 중심 {top_w[2]} 연계 클러스터"
+        desc = (
+            f"군집의 핵심 매개 허브인 '{top_w[0]}'와(과) '{top_w[1]}'을 구심점으로 삼아, "
+            f"'{top_w[2]}', '{top_w[3]}' 등의 세부 어휘가 강하게 결합된 핵심 의미 군집입니다. "
+            f"({n_words}개 키워드 소속, {freq_str})"
+        )
+    elif n_words == 3:
+        name = f"[{top_w[0]} · {top_w[1]}] 기반 {top_w[2]} 클러스터"
+        desc = (
+            f"'{top_w[0]}'와(과) '{top_w[1]}' 사이의 높은 상호작용을 바탕으로 '{top_w[2]}' 관련 논의가 "
+            f"밀접하게 연결된 복합 담론 영역입니다. ({n_words}개 키워드, {freq_str})"
+        )
+    elif n_words == 2:
+        name = f"[{top_w[0]} ↔ {top_w[1]}] 상호결합 클러스터"
+        desc = f"'{top_w[0]}'와(과) '{top_w[1]}' 두 핵심 어휘 간의 강력한 동출현 쌍을 형성하는 집중 군집입니다."
+    else:
+        name = f"[{top_w[0]}] 단독 집중 클러스터"
+        desc = f"'{top_w[0]}' 키워드를 중심으로 형성된 독립적 의미 노드입니다."
+
+    return name, desc
+
+
+def build_top50_cooccurrence_graph(
+    doc_tokens: List[List[str]],
+    top_n_keywords: int = 50,
+    min_cooccurrence: int = 2,
+    excluded_keywords: Optional[List[str]] = None,
+) -> Tuple[nx.Graph, pd.DataFrame]:
+    """상위 50개 키워드를 대상으로 동출현 행렬 및 NetworkX 가중치 그래프를 구축합니다."""
+    excluded_set = set(excluded_keywords or [])
+
+    word_counter = Counter()
+    for tokens in doc_tokens:
+        for t in tokens:
+            if t not in excluded_set:
+                word_counter[t] += 1
+
+    target_words = {w for w, _ in word_counter.most_common(top_n_keywords)}
+
+    pair_counter = Counter()
+    for tokens in doc_tokens:
+        unique_filtered = sorted(list(set(t for t in tokens if t in target_words)))
+        for w1, w2 in combinations(unique_filtered, 2):
+            pair_counter[(w1, w2)] += 1
+
+    G = nx.Graph()
+    for w in target_words:
+        G.add_node(w, freq=word_counter[w])
+
+    edge_rows = []
+    for (w1, w2), weight in pair_counter.items():
+        if weight >= min_cooccurrence:
+            G.add_edge(w1, w2, weight=weight)
+            edge_rows.append({"단어1": w1, "단어2": w2, "동출현빈도": weight})
+
+    edge_df = pd.DataFrame(edge_rows).sort_values(by="동출현빈도", ascending=False).reset_index(drop=True)
+    return G, edge_df
+
+
+def compute_centralities(G: nx.Graph) -> pd.DataFrame:
+    """그래프의 3대 중심성(연결, 매개, 근접 중심성)을 계산하여 정렬된 데이터프레임으로 반환합니다."""
+    if len(G.nodes) == 0:
+        cols = ["순위", "키워드", "연결중심성", "매개중심성", "근접중심성", "연결노드수"]
+        return pd.DataFrame(columns=cols)
+
+    deg_c = nx.degree_centrality(G)
+    bet_c = nx.betweenness_centrality(G, weight="weight")
+    clo_c = nx.closeness_centrality(G)
+
+    rows = []
+    for node in G.nodes():
+        rows.append({
+            "키워드": node,
+            "연결중심성": round(deg_c.get(node, 0.0), 4),
+            "매개중심성": round(bet_c.get(node, 0.0), 4),
+            "근접중심성": round(clo_c.get(node, 0.0), 4),
+            "연결노드수": G.degree(node),
+        })
+
+    df = pd.DataFrame(rows).sort_values(by="연결중심성", ascending=False).reset_index(drop=True)
+    df.insert(0, "순위", range(1, len(df) + 1))
+    return df
+
+
+def plot_full_spring_network(
+    G: nx.Graph,
+    title: str = "키워드 의미 연결망 전체 구조 (Spring Layout)",
+) -> plt.Figure:
+    """
+    [시각화 1] 전체 Spring Layout 네트워크 그래프를 생성합니다.
+    - 데이터 값 반영: 키워드 빈도 및 연결 중심성에 비례한 노드 크기 차등화 (400 ~ 2400)
+    - 연결 강도 반영: 동출현 빈도에 비례한 선의 굵기(0.8 ~ 7.0px) 및 투명도 차등화
+    """
+    font_name = setup_korean_font()
+    font_prop = get_font_properties()
+
+    if len(G.nodes) == 0 or len(G.edges) == 0:
+        fig, ax = plt.subplots(figsize=(7, 4))
+        ax.text(0.5, 0.5, "표시할 네트워크 연결망이 없습니다.", ha="center", va="center", fontproperties=font_prop, fontsize=12)
+        ax.axis("off")
+        return fig
+
+    fig, ax = plt.subplots(figsize=(10.5, 8.0), dpi=140)
+    pos = nx.spring_layout(G, k=0.45, seed=42)
+
+    # 데이터 분석값 기반 노드 크기 산출 (단어 빈도수 + 연결 차수 복합 가중치)
+    node_freqs = [G.nodes[n].get("freq", 1) for n in G.nodes()]
+    max_freq = max(node_freqs) if node_freqs else 1
+    deg_dict = dict(G.degree())
+    max_deg = max(deg_dict.values()) if deg_dict else 1
+
+    node_sizes = []
+    for n in G.nodes():
+        f_ratio = G.nodes[n].get("freq", 1) / max_freq
+        d_ratio = deg_dict.get(n, 1) / max_deg
+        # 400 ~ 2500 스케일링
+        size = 450 + (f_ratio * 0.5 + d_ratio * 0.5) * 2000
+        node_sizes.append(size)
+
+    # 연결 가중치에 따른 선 굵기 및 투명도 차등화
+    weights = [G[u][v].get("weight", 1) for u, v in G.edges()]
+    max_w = max(weights) if weights else 1
+    edge_widths = [0.8 + ((w / max_w) ** 1.2) * 6.0 for w in weights]
+
+    nx.draw_networkx_nodes(
+        G, pos,
+        node_size=node_sizes,
+        node_color="#38BDF8",
+        alpha=0.88,
+        edgecolors="#0284C7",
+        linewidths=1.3,
+        ax=ax,
+    )
+    nx.draw_networkx_edges(
+        G, pos,
+        width=edge_widths,
+        edge_color="#94A3B8",
+        alpha=0.55,
+        ax=ax,
+    )
+
+    labels = {n: n for n in G.nodes()}
+    for node, (x, y) in pos.items():
+        # 노드 크기에 맞춰 글자 크기 약간 차등
+        node_idx = list(G.nodes()).index(node)
+        sz = node_sizes[node_idx]
+        font_sz = 9.0 if sz < 900 else (10.0 if sz < 1600 else 11.5)
+        ax.text(x, y, labels[node], fontproperties=font_prop, fontsize=font_sz, weight="bold", ha="center", va="center", color="#0F172A")
+
+    ax.set_title(title, fontproperties=font_prop, fontsize=14, weight="bold", pad=12)
+    ax.margins(0.08)
+    ax.axis("off")
+    fig.tight_layout()
+
+    return fig
+
+
+def plot_cnm_subgraphs_grid(
+    G: nx.Graph,
+    communities: List[Set[str]],
+) -> Tuple[plt.Figure, pd.DataFrame]:
+    """
+    [시각화 2] CNM 군집별 유도 서브그래프들을 그리드로 시각화하고,
+    각 군집의 [군집 명칭] 및 [분석 내용]을 포함한 요약표를 반환합니다.
+    """
+    font_name = setup_korean_font()
+    font_prop = get_font_properties()
+    palette = ["#EF4444", "#3B82F6", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899", "#06B6D4", "#84CC16"]
+
+    valid_comms = [c for c in communities if len(c) >= 2]
+    if not valid_comms:
+        fig, ax = plt.subplots(figsize=(6, 3))
+        ax.text(0.5, 0.5, "2개 이상의 단어를 포함하는 유효 군집이 없습니다.", ha="center", va="center", fontproperties=font_prop)
+        ax.axis("off")
+        return fig, pd.DataFrame()
+
+    num_comms = len(valid_comms)
+    cols = 2 if num_comms <= 4 else 3
+    rows = (num_comms + cols - 1) // cols
+
+    fig, axes = plt.subplots(rows, cols, figsize=(5.5 * cols, 4.5 * rows), dpi=130, squeeze=False)
+    summary_rows = []
+
+    for idx, comm in enumerate(valid_comms):
+        ax = axes[idx // cols, idx % cols]
+        color = palette[idx % len(palette)]
+        sub_G = G.subgraph(comm)
+
+        sorted_words = sorted(list(comm), key=lambda w: sub_G.degree(w), reverse=True)
+        total_freq = sum(G.nodes[w].get("freq", 1) for w in comm)
+
+        # 도메인 맞춤형 군집 명칭 및 분석 내용 자동 도출
+        c_title, c_desc = generate_community_interpretation(sorted_words, comm_total_freq=total_freq)
+
+        summary_rows.append({
+            "군집 ID": f"군집 #{idx + 1}",
+            "군집 명칭": c_title,
+            "핵심 대표단어": ", ".join(sorted_words[:5]),
+            "소속 단어수": len(comm),
+            "총 출현빈도": f"{total_freq:,}회",
+            "군집 분석 내용": c_desc,
+        })
+
+        if len(sub_G.edges()) > 0:
+            sub_pos = nx.spring_layout(sub_G, seed=42)
+            weights = [sub_G[u][v].get("weight", 1) for u, v in sub_G.edges()]
+            max_w = max(weights) if weights else 1
+            e_widths = [1.0 + ((w / max_w) ** 1.2) * 4.5 for w in weights]
+            nx.draw_networkx_edges(sub_G, sub_pos, width=e_widths, edge_color="#CBD5E1", alpha=0.75, ax=ax)
+        else:
+            sub_pos = nx.circular_layout(sub_G)
+
+        # 단어 빈도에 따른 노드 크기 차등화 (500 ~ 1300)
+        sub_freqs = [G.nodes[n].get("freq", 1) for n in sub_G.nodes()]
+        max_sub_f = max(sub_freqs) if sub_freqs else 1
+        sub_node_sizes = [550 + (G.nodes[n].get("freq", 1) / max_sub_f) * 750 for n in sub_G.nodes()]
+
+        nx.draw_networkx_nodes(
+            sub_G, sub_pos,
+            node_size=sub_node_sizes,
+            node_color=color,
+            alpha=0.88,
+            edgecolors="#1E293B",
+            linewidths=1.2,
+            ax=ax,
+        )
+
+        for node, (x, y) in sub_pos.items():
+            ax.text(x, y, node, fontproperties=font_prop, fontsize=9.0, weight="bold", ha="center", va="center", color="#FFFFFF")
+
+        ax.set_title(f"군집 #{idx + 1}: {c_title[:16]} ({len(comm)}단어·{total_freq}회)", fontproperties=font_prop, fontsize=10.5, weight="bold", pad=8)
+        ax.margins(0.15)
+        ax.axis("off")
+
+    for r in range(num_comms, rows * cols):
+        axes[r // cols, r % cols].axis("off")
+
+    fig.suptitle("CNM 군집별 세부 유도 서브그래프 (데이터 빈도 가중치 반영)", fontproperties=font_prop, fontsize=13.5, weight="bold", y=1.01)
+    fig.tight_layout()
+
+    return fig, pd.DataFrame(summary_rows)
+
+
+def plot_community_meta_graph(
+    G: nx.Graph,
+    communities: List[Set[str]],
+) -> plt.Figure:
+    """
+    [시각화 3] 군집 간 상호연결 메타 그래프 (Meta-Graph)
+    - [폰트 깨짐 완전 해결]: edge 라벨 한글 폰트 명시 및 rotate=False 고정으로 뒤집힘 원천 차단
+    - [원의 크기 차등화]: 군집 소속 단어수뿐만 아니라 '총 출현 빈도수'를 반영해 중요 군집 크기를 1,400 ~ 4,200으로 드라마틱하게 차등화
+    - [선의 굵기 및 투명도 차등화]: 동출현 연결 강도에 따라 1.2px ~ 9.0px, 투명도 0.35 ~ 0.85로 시각적 위계 극대화
+    - [선의 개수 및 스타일 차등화]: 핵심 연결선(상위)은 실선, 보조 연결선은 점선으로 구분
+    - [여백 최적화]: 캔버스 가장자리 노드 잘림 방지 (scale=0.82, margins=0.22)
+    """
+    font_name = setup_korean_font()
+    font_prop = get_font_properties()
+    palette = ["#EF4444", "#3B82F6", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899", "#06B6D4", "#84CC16"]
+
+    valid_comms = [c for c in communities if len(c) >= 1]
+    if not valid_comms:
+        fig, ax = plt.subplots(figsize=(6, 3))
+        ax.text(0.5, 0.5, "메타 그래프를 생성할 군집이 없습니다.", ha="center", va="center", fontproperties=font_prop)
+        ax.axis("off")
+        return fig
+
+    node_to_comm = {}
+    comm_stats = []
+    for c_id, comm in enumerate(valid_comms):
+        for w in comm:
+            node_to_comm[w] = c_id
+        sorted_words = sorted(list(comm), key=lambda w: G.nodes[w].get("freq", 1), reverse=True)
+        total_freq = sum(G.nodes[w].get("freq", 1) for w in comm)
+        c_title, _ = generate_community_interpretation(sorted_words, comm_total_freq=total_freq)
+        comm_stats.append({
+            "id": c_id,
+            "words": comm,
+            "word_count": len(comm),
+            "total_freq": total_freq,
+            "title": c_title,
+            "top_word": sorted_words[0] if sorted_words else "",
+        })
+
+    meta_G = nx.Graph()
+    for stat in comm_stats:
+        c_id = stat["id"]
+        meta_G.add_node(
+            c_id,
+            word_count=stat["word_count"],
+            total_freq=stat["total_freq"],
+            title=stat["title"],
+            top_word=stat["top_word"],
+        )
+
+    # 군집 간 동출현 연결 횟수 집계
+    for u, v, data in G.edges(data=True):
+        c_u = node_to_comm.get(u)
+        c_v = node_to_comm.get(v)
+        if c_u is not None and c_v is not None and c_u != c_v:
+            w = data.get("weight", 1)
+            if meta_G.has_edge(c_u, c_v):
+                meta_G[c_u][c_v]["weight"] += w
+            else:
+                meta_G.add_edge(c_u, c_v, weight=w)
+
+    fig, ax = plt.subplots(figsize=(8.8, 7.2), dpi=140)
+
+    # 캔버스 경계선 잘림 방지를 위해 레이아웃 스케일을 0.80으로 축소 배치
+    pos = nx.circular_layout(meta_G, scale=0.78)
+
+    # 1. 데이터 분석값(단어수 + 총 출현빈도)에 따른 원의 크기(node_size) 계산
+    max_freq = max(s["total_freq"] for s in comm_stats) if comm_stats else 1
+    max_words = max(s["word_count"] for s in comm_stats) if comm_stats else 1
+
+    node_sizes = []
+    node_labels = {}
+    for n in meta_G.nodes():
+        node_data = meta_G.nodes[n]
+        w_score = node_data["word_count"] / max_words
+        f_score = node_data["total_freq"] / max_freq
+        combined_score = (f_score * 0.65) + (w_score * 0.35)
+
+        # 최소 1,500 ~ 최대 4,500 으로 시각적 차등을 극대화
+        calc_size = 1500 + (combined_score ** 1.1) * 3000
+        node_sizes.append(calc_size)
+
+        # 노드 텍스트: 군집 ID, 대표 명칭, 통계치(단어수, 빈도수) 명확히 기재
+        short_title = node_data["title"].replace(" 클러스터", "").replace(" 중심 연계망", "")
+        if len(short_title) > 9:
+            short_title = short_title[:8] + ".."
+        label_text = f"군집 #{n + 1}\n[{short_title}]\n({node_data['word_count']}단어 | {node_data['total_freq']:,}회)"
+        node_labels[n] = label_text
+
+    node_colors = [palette[n % len(palette)] for n in meta_G.nodes()]
+
+    # 2. 동출현 빈도에 따른 선의 굵기(edge_widths), 색상, 스타일 차등화
+    edge_weights = [meta_G[u][v]["weight"] for u, v in meta_G.edges()]
+    max_w = max(edge_weights) if edge_weights else 1
+    min_w = min(edge_weights) if edge_weights else 0
+    w_range = max_w - min_w if max_w > min_w else 1
+
+    # 엣지 렌더링 (굵기 1.2px ~ 9.0px)
+    for u, v, d in meta_G.edges(data=True):
+        w = d["weight"]
+        norm_w = (w - min_w) / w_range if w_range > 0 else 1.0
+        width = 1.2 + (norm_w ** 1.3) * 7.8
+
+        # 연결 강도에 따른 스타일 및 색상 차등화
+        if norm_w >= 0.5:
+            # 강한 연결: 굵은 실선, 짙은 슬레이트 색상
+            e_color = "#334155"
+            alpha = 0.85
+            style = "solid"
+        elif norm_w >= 0.2:
+            # 중간 연결: 중간 실선
+            e_color = "#64748B"
+            alpha = 0.65
+            style = "solid"
+        else:
+            # 약한 연결: 얇은 점선, 옅은 색상
+            e_color = "#94A3B8"
+            alpha = 0.45
+            style = "dashed"
+
+        nx.draw_networkx_edges(
+            meta_G, pos,
+            edgelist=[(u, v)],
+            width=width,
+            edge_color=e_color,
+            alpha=alpha,
+            style=style,
+            ax=ax,
+        )
+
+    # 3. 노드 렌더링
+    nx.draw_networkx_nodes(
+        meta_G, pos,
+        node_size=node_sizes,
+        node_color=node_colors,
+        alpha=0.92,
+        edgecolors="#0F172A",
+        linewidths=1.8,
+        ax=ax,
+    )
+
+    # 4. 노드 텍스트 렌더링 (노드 크기에 비례한 글자 크기)
+    for idx, (node, (x, y)) in enumerate(pos.items()):
+        lbl = node_labels[node]
+        n_size = node_sizes[idx]
+        font_sz = 9.0 if n_size < 2200 else (10.0 if n_size < 3300 else 11.2)
+        ax.text(
+            x, y, lbl,
+            fontproperties=font_prop,
+            fontsize=font_sz,
+            weight="bold",
+            ha="center",
+            va="center",
+            color="#FFFFFF",
+        )
+
+    # 5. 엣지 라벨 렌더링 (폰트 깨짐 완전 해결 & rotate=False로 텍스트 뒤집힘 방지)
+    for u, v, d in meta_G.edges(data=True):
+        x1, y1 = pos[u]
+        x2, y2 = pos[v]
+        # 선의 중간 위치 계산
+        mid_x = (x1 + x2) / 2.0
+        mid_y = (y1 + y2) / 2.0
+
+        weight_val = d["weight"]
+        # 깨짐 없는 한글 "회" 명시
+        label_text = f"{weight_val:,}회"
+
+        # 둥근 모서리 박스 스타일
+        bbox_style = dict(
+            boxstyle="round,pad=0.32",
+            facecolor="#FFFFFF",
+            edgecolor="#64748B",
+            linewidth=0.9,
+            alpha=0.95,
+        )
+
+        ax.text(
+            mid_x, mid_y,
+            label_text,
+            fontproperties=font_prop,
+            fontsize=9.2,
+            weight="bold",
+            color="#1E293B",
+            ha="center",
+            va="center",
+            rotation=0,  # 항상 수평 정자로 읽히도록 고정
+            bbox=bbox_style,
+            zorder=10,
+        )
+
+    # 캔버스 여백 넉넉히 설정 (노드가 원 밖으로 잘려나가지 않도록 24% 마진)
+    ax.margins(0.24)
+    ax.set_title(
+        "CNM 군집 간 상호연결 메타 그래프 (총 빈도 및 상호 동출현 강도 반영)",
+        fontproperties=font_prop,
+        fontsize=13.5,
+        weight="bold",
+        pad=16,
+    )
+    ax.axis("off")
+    fig.tight_layout()
+
+    return fig
+
+
+def run_full_network_analysis(
+    doc_tokens: List[List[str]],
+    top_n_keywords: int = 50,
+    min_cooccurrence: int = 2,
+    excluded_keywords: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """동출현 상위 50개 기반 3대 중심성 및 3종 시각화를 계산하여 반환합니다."""
+    G, edge_df = build_top50_cooccurrence_graph(
+        doc_tokens,
+        top_n_keywords=top_n_keywords,
+        min_cooccurrence=min_cooccurrence,
+        excluded_keywords=excluded_keywords,
+    )
+    centrality_df = compute_centralities(G)
+    fig_full = plot_full_spring_network(G)
+
+    communities = []
+    if len(G.nodes) > 0 and len(G.edges) > 0:
+        communities = list(greedy_modularity_communities(G, weight="weight"))
+
+    fig_subgrids, comm_summary_df = plot_cnm_subgraphs_grid(G, communities)
+    fig_meta = plot_community_meta_graph(G, communities)
+
+    return {
+        "graph": G,
+        "edge_df": edge_df,
+        "centrality_df": centrality_df,
+        "communities": communities,
+        "comm_summary_df": comm_summary_df,
+        "fig_full": fig_full,
+        "fig_subgrids": fig_subgrids,
+        "fig_meta": fig_meta,
+    }
