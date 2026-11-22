@@ -21,7 +21,39 @@ from networkx.algorithms.community import greedy_modularity_communities
 import matplotlib.pyplot as plt
 
 from modules.font_manager import get_font_properties, setup_korean_font
-from modules.korean_humanizer import attach_josa
+from modules.korean_humanizer import attach_josa, humanize_community_insights
+
+
+def extract_community_exemplars(raw_corpus: List[str], comm_words: List[str], top_n: int = 2) -> List[str]:
+    """해당 군집의 핵심 단어들이 가장 많이 동시에 출현하는 대표 원문 문장을 발췌합니다."""
+    if not raw_corpus or not comm_words:
+        return []
+
+    target_set = set(comm_words[:5])
+    scored_sentences = []
+
+    for sent in raw_corpus:
+        clean_sent = sent.strip()
+        if len(clean_sent) < 12:
+            continue
+        # 문장 내 군집 핵심 단어 출현 개수 계산
+        overlap_count = sum(1 for w in target_set if w in clean_sent)
+        if overlap_count >= 1:
+            scored_sentences.append((overlap_count, len(clean_sent), clean_sent))
+
+    # 출현 단어 수 내림차순, 문장 길이 적정선 정렬
+    scored_sentences.sort(key=lambda x: (x[0], -abs(x[1] - 50)), reverse=True)
+
+    exemplars = []
+    seen = set()
+    for _, _, sent in scored_sentences:
+        if sent not in seen:
+            exemplars.append(sent)
+            seen.add(sent)
+        if len(exemplars) >= top_n:
+            break
+
+    return exemplars
 
 
 def generate_community_interpretation(comm_words: List[str], comm_total_freq: int = 0) -> Tuple[str, str]:
@@ -200,10 +232,14 @@ def plot_full_spring_network(
 def plot_cnm_subgraphs_grid(
     G: nx.Graph,
     communities: List[Set[str]],
-) -> Tuple[plt.Figure, pd.DataFrame]:
+    raw_corpus: Optional[List[str]] = None,
+) -> Tuple[plt.Figure, pd.DataFrame, Dict[int, Dict[str, Any]]]:
     """
-    [시각화 2] CNM 군집별 유도 서브그래프들을 그리드로 시각화하고,
-    각 군집의 [군집 명칭] 및 [분석 내용]을 포함한 요약표를 반환합니다.
+    [시각화 2] CNM 군집별 세부 유도 서브그래프 그리드 및 심층 인사이트 매트릭스를 생성합니다.
+    - [HUMANIZE-KOREAN & IMPECCABLE 적용]
+    - 군집별 전략적 역할(중심 허브/매개 가교/전문 특화/신흥 주변) 자동 판정
+    - 실제 원문 대표 문맥 발췌 (Exemplar Grounding)
+    - 3차원 실무 전략 시사점(포지셔닝 ➔ 쟁점 역학 ➔ 실행 제언) 합성
     """
     font_name = setup_korean_font()
     font_prop = get_font_properties()
@@ -211,10 +247,13 @@ def plot_cnm_subgraphs_grid(
 
     valid_comms = [c for c in communities if len(c) >= 2]
     if not valid_comms:
+        valid_comms = [c for c in communities if len(c) >= 1]
+
+    if not valid_comms:
         fig, ax = plt.subplots(figsize=(6, 3))
-        ax.text(0.5, 0.5, "2개 이상의 단어를 포함하는 유효 군집이 없습니다.", ha="center", va="center", fontproperties=font_prop)
+        ax.text(0.5, 0.5, "유효한 군집이 없습니다.", ha="center", va="center", fontproperties=font_prop)
         ax.axis("off")
-        return fig, pd.DataFrame()
+        return fig, pd.DataFrame(), {}
 
     num_comms = len(valid_comms)
     cols = 2 if num_comms <= 4 else 3
@@ -222,6 +261,17 @@ def plot_cnm_subgraphs_grid(
 
     fig, axes = plt.subplots(rows, cols, figsize=(5.5 * cols, 4.5 * rows), dpi=130, squeeze=False)
     summary_rows = []
+    comm_insights_dict = {}
+
+    # 군집별 중심성 점수 계산 (허브 및 브릿지 판정용)
+    deg_centralities = nx.degree_centrality(G) if len(G.nodes) > 0 else {}
+    bet_centralities = nx.betweenness_centrality(G, weight="weight") if len(G.nodes) > 0 else {}
+
+    comm_deg_means = [np.mean([deg_centralities.get(w, 0.0) for w in comm]) for comm in valid_comms]
+    comm_bet_means = [np.mean([bet_centralities.get(w, 0.0) for w in comm]) for comm in valid_comms]
+
+    max_deg_idx = int(np.argmax(comm_deg_means)) if comm_deg_means else 0
+    max_bet_idx = int(np.argmax(comm_bet_means)) if comm_bet_means else 0
 
     for idx, comm in enumerate(valid_comms):
         ax = axes[idx // cols, idx % cols]
@@ -231,16 +281,35 @@ def plot_cnm_subgraphs_grid(
         sorted_words = sorted(list(comm), key=lambda w: sub_G.degree(w), reverse=True)
         total_freq = sum(G.nodes[w].get("freq", 1) for w in comm)
 
-        # 도메인 맞춤형 군집 명칭 및 분석 내용 자동 도출
-        c_title, c_desc = generate_community_interpretation(sorted_words, comm_total_freq=total_freq)
+        # 1. 실제 대표 원문 문맥 발췌
+        exemplars = extract_community_exemplars(raw_corpus or [], sorted_words, top_n=2)
+
+        # 2. 역할 판정: 최대 연결 중심성 -> Hub, 최대 매개 중심성(허브 제외) -> Bridge
+        is_hub = (idx == max_deg_idx)
+        is_bridge = (idx == max_bet_idx and not is_hub)
+
+        # 3. [HUMANIZE-KOREAN] 3차원 심층 인사이트 합성
+        insight = humanize_community_insights(
+            comm_words=sorted_words,
+            comm_total_freq=total_freq,
+            exemplar_docs=exemplars,
+            comm_idx=idx + 1,
+            is_hub=is_hub,
+            is_bridge=is_bridge,
+        )
+
+        comm_insights_dict[idx + 1] = insight
 
         summary_rows.append({
             "군집 ID": f"군집 #{idx + 1}",
-            "군집 명칭": c_title,
+            "군집 명칭": insight["title"],
+            "전략적 역할": insight["role_badge"],
             "핵심 대표단어": ", ".join(sorted_words[:5]),
             "소속 단어수": len(comm),
             "총 출현빈도": f"{total_freq:,}회",
-            "군집 분석 내용": c_desc,
+            "포지셔닝 및 의미": insight["position"],
+            "핵심 쟁점 및 역학": insight["dynamics"],
+            "전략적 실행 제언": insight["strategy"],
         })
 
         if len(sub_G.edges()) > 0:
@@ -270,7 +339,7 @@ def plot_cnm_subgraphs_grid(
         for node, (x, y) in sub_pos.items():
             ax.text(x, y, node, fontproperties=font_prop, fontsize=9.0, weight="bold", ha="center", va="center", color="#FFFFFF")
 
-        ax.set_title(f"군집 #{idx + 1}: {c_title[:16]} ({len(comm)}단어·{total_freq}회)", fontproperties=font_prop, fontsize=10.5, weight="bold", pad=8)
+        ax.set_title(f"군집 #{idx + 1}: {insight['title'][:16]} ({len(comm)}단어·{total_freq}회)", fontproperties=font_prop, fontsize=10.5, weight="bold", pad=8)
         ax.margins(0.15)
         ax.axis("off")
 
@@ -280,7 +349,7 @@ def plot_cnm_subgraphs_grid(
     fig.suptitle("CNM 군집별 세부 유도 서브그래프 (데이터 빈도 가중치 반영)", fontproperties=font_prop, fontsize=13.5, weight="bold", y=1.01)
     fig.tight_layout()
 
-    return fig, pd.DataFrame(summary_rows)
+    return fig, pd.DataFrame(summary_rows), comm_insights_dict
 
 
 def plot_community_meta_graph(
@@ -495,8 +564,9 @@ def run_full_network_analysis(
     top_n_keywords: int = 50,
     min_cooccurrence: int = 2,
     excluded_keywords: Optional[List[str]] = None,
+    raw_corpus: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """동출현 상위 50개 기반 3대 중심성 및 3종 시각화를 계산하여 반환합니다."""
+    """동출현 상위 50개 기반 3대 중심성 및 3종 시각화, 심층 군집 인사이트를 계산하여 반환합니다."""
     G, edge_df = build_top50_cooccurrence_graph(
         doc_tokens,
         top_n_keywords=top_n_keywords,
@@ -510,8 +580,35 @@ def run_full_network_analysis(
     if len(G.nodes) > 0 and len(G.edges) > 0:
         communities = list(greedy_modularity_communities(G, weight="weight"))
 
-    fig_subgrids, comm_summary_df = plot_cnm_subgraphs_grid(G, communities)
+    fig_subgrids, comm_summary_df, comm_insights_dict = plot_cnm_subgraphs_grid(
+        G, communities, raw_corpus=raw_corpus
+    )
     fig_meta = plot_community_meta_graph(G, communities)
+
+    # 군집 간 크로스-인사이트(메타 연결) 총평 합성
+    meta_insight_summary = ""
+    if len(communities) >= 2:
+        inter_comm_weights = []
+        for i, c_a in enumerate(communities):
+            for j, c_b in enumerate(communities):
+                if i < j:
+                    cross_weight = sum(G[u][v].get("weight", 1) for u in c_a for v in c_b if G.has_edge(u, v))
+                    if cross_weight > 0:
+                        inter_comm_weights.append((cross_weight, i + 1, j + 1))
+        
+        if inter_comm_weights:
+            inter_comm_weights.sort(key=lambda x: x[0], reverse=True)
+            top_w, t_a, t_b = inter_comm_weights[0]
+            name_a = comm_insights_dict.get(t_a, {}).get("title", f"군집 #{t_a}")
+            name_b = comm_insights_dict.get(t_b, {}).get("title", f"군집 #{t_b}")
+            meta_insight_summary = (
+                f"전체 의미 연결망 분석 결과, **군집 #{t_a}('{name_a}')**와(과) **군집 #{t_b}('{name_b}')** 간에 "
+                f"총 {top_w:,}회의 가장 강력한 상호 연계성이 관찰되었습니다. "
+                f"이는 두 영역이 담론상 서로 분리될 수 없는 '상호 보완적 정책 축'을 이루고 있음을 시사하므로, "
+                f"단편적 접근보다는 두 군집을 포괄하는 통합 패키지 전략을 수립할 때 분석의 실무적 효용이 극대화됩니다."
+            )
+        else:
+            meta_insight_summary = "도출된 군집들은 상호 독립적인 고유의 담론 영역을 형성하고 있으며, 각 영역별 맞춤형 접근 전략이 권고됩니다."
 
     return {
         "graph": G,
@@ -519,6 +616,8 @@ def run_full_network_analysis(
         "centrality_df": centrality_df,
         "communities": communities,
         "comm_summary_df": comm_summary_df,
+        "comm_insights": comm_insights_dict,
+        "meta_insight_summary": meta_insight_summary,
         "fig_full": fig_full,
         "fig_subgrids": fig_subgrids,
         "fig_meta": fig_meta,

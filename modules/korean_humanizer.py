@@ -222,3 +222,113 @@ def humanize_executive_summary(num_topics: int, most_prevalent_title: str, most_
         f"이 중 가장 지배적인 핵심 현안은 **'{most_prevalent_title}'(전체 담론의 {most_prevalent_ratio:.1f}% 점유)**이며, "
         f"각 토픽별로 발췌된 실제 원문 문맥과 병목 리스크 요인을 종합 검토하여 우선순위에 입각한 실행 전략을 추진할 수 있습니다."
     )
+
+
+# ==============================================================================
+# [3] HUMANIZE-KOREAN 네트워크 군집 심층 인사이트 합성 엔진
+# ==============================================================================
+
+def humanize_community_insights(
+    comm_words: List[str],
+    comm_total_freq: int,
+    exemplar_docs: List[str],
+    comm_idx: int,
+    is_hub: bool = False,
+    is_bridge: bool = False,
+) -> Dict[str, Any]:
+    """
+    네트워크 군집(Community)에 대한 구조적 위상, 실제 대표 원문 문맥,
+    3차원 실무 전략 시사점을 유려한 한국어로 합성합니다.
+    """
+    clean_words = [
+        w for w in comm_words 
+        if w.lower() not in {"token", "tokens", "word", "words", "text", "sample", "중심", "기반", "통해", "위해"}
+    ]
+    if not clean_words:
+        clean_words = comm_words if comm_words else ["미분류 어휘"]
+
+    w0 = clean_words[0]
+    w1 = clean_words[1] if len(clean_words) > 1 else ""
+    w2 = clean_words[2] if len(clean_words) > 2 else ""
+
+    w0_eun = attach_josa(w0, "은/는")
+    w0_i = attach_josa(w0, "이/가")
+    w0_wa = attach_josa(w0, "와/과")
+    w0_eul = attach_josa(w0, "을/를")
+
+    w1_eun = attach_josa(w1, "은/는") if w1 else ""
+    w1_wa = attach_josa(w1, "와/과") if w1 else ""
+    w1_eul = attach_josa(w1, "을/를") if w1 else ""
+
+    sub_words = clean_words[3:6]
+    sub_str = ", ".join([f"'{w}'" for w in sub_words]) if sub_words else "세부 실행 영역"
+
+    # 1. 군집의 구조적 위상(역할) 판정
+    if is_hub:
+        role_badge = "🌟 중심 허브 담론 (Core Hub)"
+        role_desc = "전체 의미 연결망의 중심부에서 가장 많은 연결을 확보하며 전체 담론을 주도하는 최우선 핵심 영역"
+    elif is_bridge:
+        role_badge = "🌉 매개 가교 담론 (Bridging Gateway)"
+        role_desc = "서로 다른 담론 군집들을 이어주며 정보와 의제가 유통되도록 돕는 핵심 가교 영역"
+    elif len(comm_words) >= 5:
+        role_badge = "🎯 전문 특화 담론 (Specialized Niche)"
+        role_desc = "군집 내부의 결합 밀도가 매우 높아 특정 실천 과제에 집중된 심층 전문 영역"
+    else:
+        role_badge = "🔍 신흥 잠재 담론 (Emerging Peripheral)"
+        role_desc = "네트워크 주변부에서 독립적인 담론을 형성하며 향후 확산 가능성을 지닌 잠재 의제 영역"
+
+    # 2. 군집 명칭 합성
+    if w1 and w2:
+        title = f"[{w0} · {w1}] 중심 {w2} 연계 클러스터"
+    elif w1:
+        title = f"[{w0} ↔ {w1}] 상호 결합 클러스터"
+    else:
+        title = f"[{w0}] 단독 집중 클러스터"
+
+    # 3. 포지셔닝 및 구조적 의미 (Positioning)
+    if w1:
+        position_text = (
+            f"군집의 핵심 허브인 {w0_wa} {w1_eul} 축으로 삼아 전체 텍스트 내에서 높은 연결 밀도를 형성하고 있습니다. "
+            f"이 군집은 {role_desc}으로 기능하며, {sub_str} 등의 세부 개념들과 유기적으로 맞물려 실행력을 담보합니다."
+        )
+    else:
+        position_text = (
+            f"{w0_eul} 단독 구심점으로 삼아 독립적인 의미 영역을 구성하고 있습니다. "
+            f"{role_desc}에 해당하며, 고유한 맥락적 가치를 지닙니다."
+        )
+
+    # 4. 핵심 상호작용 및 잠재 쟁점 (Dynamics & Friction)
+    if w1:
+        dynamics_text = (
+            f"{w0_wa} {w1} 간의 상호작용이 매우 강력하게 관찰되나, 현장 적용 시 두 개념 간의 역할 분담과 우선순위 조율이 미흡할 경우 "
+            f"실행 과정에서 병목 현상이 발생할 수 있습니다. 특히 {sub_str}에 대한 체계적 지원이 필수적입니다."
+        )
+    else:
+        dynamics_text = (
+            f"{w0} 관련 논의가 단편적 접근에 머무를 경우, 타 담론과의 유기적 시너지를 내지 못하고 고립될 위험이 있습니다."
+        )
+
+    # 5. 전략적 정책/실무 제언 (Strategic Implication)
+    if w1:
+        strategy_text = (
+            f"첫째, {w0_wa} {w1_eul} 분리하여 개별 추진하기보다는 하나의 '통합 패키지 전략'으로 연계 실행해야 정책 효과가 극대화됩니다. "
+            f"둘째, {sub_str} 관련 실무자들을 위한 표준 지침을 선제적으로 제공하여 현장 수용성을 높일 것을 권고합니다."
+        )
+    else:
+        strategy_text = (
+            f"첫째, {w0_eul} 주요 중심 허브 군집들과 연결할 수 있는 연계 프로그램을 적극 개발해야 합니다. "
+            f"둘째, 실태 조사를 통해 현장의 구체적 니즈를 선제적으로 파악할 필요가 있습니다."
+        )
+
+    return {
+        "title": title,
+        "role_badge": role_badge,
+        "role_desc": role_desc,
+        "position": position_text,
+        "dynamics": dynamics_text,
+        "strategy": strategy_text,
+        "exemplars": exemplar_docs[:2],
+        "top_words": clean_words[:5],
+        "total_freq": comm_total_freq,
+        "word_count": len(comm_words),
+    }

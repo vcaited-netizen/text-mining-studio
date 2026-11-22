@@ -714,30 +714,74 @@ with tab4:
 
     if run_net_btn or (st.session_state.network_results is None):
         with st.spinner("키워드 동출현 중심성 및 군집 구조를 분석하고 있습니다..."):
+            # 실제 원문 문장 리스트 확보
+            corpus_lines_net = []
+            if isinstance(raw_content, str):
+                corpus_lines_net = [l.strip() for l in raw_content.splitlines() if len(l.strip()) >= 10]
+            elif isinstance(raw_content, pd.DataFrame):
+                col_t = selected_col if selected_col and selected_col in raw_content.columns else raw_content.columns[0]
+                corpus_lines_net = [str(x).strip() for x in raw_content[col_t].dropna() if len(str(x).strip()) >= 10]
+            else:
+                corpus_lines_net = [" ".join(tokens) for tokens in doc_tokens]
+
             net_res = run_full_network_analysis(
                 doc_tokens,
                 top_n_keywords=top_k_net,
                 min_cooccurrence=min_co_occ,
                 excluded_keywords=excluded_list,
+                raw_corpus=corpus_lines_net,
             )
             st.session_state.network_results = net_res
 
     res = st.session_state.network_results
     if res:
-        st.subheader("💡 도출된 핵심 군집별 명칭 및 구조적 분석 내용")
+        st.subheader("💡 도출된 핵심 군집별 실무 심층 인사이트 매트릭스")
         
-        if not res["comm_summary_df"].empty:
+        comm_insights = res.get("comm_insights", {})
+        if comm_insights:
+            for c_idx, c_info in comm_insights.items():
+                with st.container(border=True):
+                    # 1. 헤더: 군집 번호, 제목, 전략적 역할 배지
+                    col_ch1, col_ch2 = st.columns([3.5, 1.4])
+                    with col_ch1:
+                        st.markdown(f"### 🧩 군집 #{c_idx}: {c_info['title']}")
+                    with col_ch2:
+                        st.markdown(
+                            f"""
+                            <div style="text-align:right; margin-top:8px;">
+                                <span style="background-color:#F1F5F9; color:#0F172A; font-weight:700; padding:5px 10px; border-radius:10px; border:1px solid #CBD5E1; font-size:0.84rem;">
+                                    {c_info.get('role_badge', '클러스터')}
+                                </span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+                    st.markdown(
+                        f"<span style='color:#64748B; font-size:0.86rem;'>🔑 <b>핵심 대표 단어</b>: {', '.join(c_info.get('top_words', []))} "
+                        f"| <b>소속 규모</b>: {c_info.get('word_count', 0)}개 단어 (총 {c_info.get('total_freq', 0):,}회 출현)</span>",
+                        unsafe_allow_html=True,
+                    )
+                    st.write("")
+
+                    # 2. 실제 대표 원문 문맥 발췌 (Exemplar Grounding)
+                    exemplars = c_info.get("exemplars", [])
+                    if exemplars:
+                        quotes_net = "\n\n".join([f"> 💬 *\"{ex}\"*" for ex in exemplars])
+                        st.info(f"**[군집 핵심 대표 원문 문맥 발췌]**\n\n{quotes_net}")
+
+                    # 3. 3차원 심층 인사이트
+                    st.markdown(f"📌 **담론 생태계 내 포지셔닝 및 의미**: {c_info.get('position', '')}")
+                    st.markdown(f"⚠️ **군집 내 핵심 쟁점 및 역학 관계**: :orange[{c_info.get('dynamics', '')}]")
+                    st.markdown(f"💡 **전략적 정책 및 실무 실행 제언**: :blue[{c_info.get('strategy', '')}]")
+        elif not res["comm_summary_df"].empty:
             for _, c_row in res["comm_summary_df"].iterrows():
-                st.markdown(
-                    f"""
-                    <div class="insight-card">
-                        <div class="insight-title">🧩 {c_row.get('군집 ID', '')}: {c_row.get('군집 명칭', '')} <span style="font-size:0.85rem; font-weight:normal; color:#475569;">({c_row.get('소속 단어수', 0)}개 단어 | {c_row.get('총 출현빈도', '')})</span></div>
-                        <div style="font-size:0.85rem; color:#64748B; margin-bottom:6px;"><b>핵심 대표단어</b>: {c_row.get('핵심 대표단어', '')}</div>
-                        <div class="insight-desc"><b>구조적 맥락</b>: {c_row.get('군집 분석 내용', '')}</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                with st.container(border=True):
+                    st.markdown(f"### 🧩 {c_row.get('군집 ID', '')}: {c_row.get('군집 명칭', '')}")
+                    st.caption(f"소속 단어수: {c_row.get('소속 단어수', 0)}개 | 총 출현빈도: {c_row.get('총 출현빈도', '')}")
+                    st.markdown(f"📌 **포지셔닝 및 의미**: {c_row.get('포지셔닝 및 의미', c_row.get('군집 분석 내용', ''))}")
+                    st.markdown(f"⚠️ **핵심 쟁점**: :orange[{c_row.get('핵심 쟁점 및 역학', '')}]")
+                    st.markdown(f"💡 **실행 제언**: :blue[{c_row.get('전략적 실행 제언', '')}]")
 
         st.markdown("---")
         st.subheader("🌐 1. 전체 키워드 의미 연결망 (Spring Layout)")
@@ -770,6 +814,17 @@ with tab4:
         st.pyplot(res["fig_meta"])
         st.session_state.all_generated_charts["09_네트워크_CNM메타그래프"] = res["fig_meta"]
         plt.close(res["fig_meta"])
+
+        if res.get("meta_insight_summary"):
+            st.markdown(
+                f"""
+                <div class="summary-box" style="margin-top:14px;">
+                    <b>🔄 군집 간 상호 연계 및 시너지 총평 (Cross-Cluster Synergy)</b><br>
+                    {res['meta_insight_summary']}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
         st.markdown("---")
         st.subheader("📋 4. 상위 키워드 중심성 분석표 (Degree / Betweenness / Closeness)")
