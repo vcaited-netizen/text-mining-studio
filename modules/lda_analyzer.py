@@ -23,55 +23,16 @@ except ImportError:
     _SKLEARN_AVAILABLE = False
 
 from modules.font_manager import get_font_properties
+from modules.korean_humanizer import (
+    humanize_topic_title,
+    humanize_topic_insight_matrix,
+    humanize_executive_summary,
+)
 
 
 def generate_dynamic_topic_title(top_words: List[str]) -> str:
-    """
-    업로드된 데이터에서 추출된 실제 단어들을 분석하여
-    데이터의 도메인(교육, 의료, 금융, IT, 마케팅 등)에 상관없이
-    가장 자연스럽고 전문적인 토픽 명칭을 실시간으로 동적 합성합니다.
-    """
-    # 의미 없는 메타/허사 단어 1차 배제
-    cleaned_top = [w for w in top_words if w.lower() not in {"token", "tokens", "word", "words", "text", "sample", "중심", "기반", "통해", "위해"}]
-    if not cleaned_top:
-        cleaned_top = top_words
-
-    if not cleaned_top:
-        return "미분류 담론"
-
-    w1 = cleaned_top[0]
-    w2 = cleaned_top[1] if len(cleaned_top) > 1 else ""
-    w3 = cleaned_top[2] if len(cleaned_top) > 2 else ""
-    w4 = cleaned_top[3] if len(cleaned_top) > 3 else ""
-
-    # 접미사 및 행동/체계/속성 관련 키워드 패턴 감지
-    action_words = [w for w in cleaned_top if any(a in w for a in ["강화", "지원", "도입", "구축", "혁신", "활용", "개선", "확대", "개발", "운영", "관리", "보호"])]
-    system_words = [w for w in cleaned_top if any(s in w for s in ["플랫폼", "시스템", "도구", "체계", "거버넌스", "인프라", "프로그램", "모델", "가이드라인", "정책"])]
-    subject_words = [w for w in cleaned_top if w not in action_words and w not in system_words]
-
-    # 1. 주체 + 시스템 + 행동 결합형
-    if subject_words and system_words and action_words:
-        return f"{subject_words[0]} 중심의 {system_words[0]} 구축 및 {action_words[0]}"
-
-    # 2. 주체 + 시스템 결합형
-    if subject_words and system_words:
-        sub = subject_words[0]
-        sys = system_words[0]
-        if len(subject_words) > 1:
-            return f"{sub} 및 {subject_words[1]} 기반 {sys} 운용"
-        return f"{sub} 맞춤형 {sys} 환경 조성"
-
-    # 3. 주체 + 실천 행동 결합형
-    if subject_words and action_words:
-        return f"{subject_words[0]} 역량 강화를 위한 {action_words[0]} 방안"
-
-    # 4. 일반 복합 합성형: 상위 2~3개 핵심 어휘의 맥락 결합
-    if w2 and w3:
-        return f"{w1} 및 {w2} 중심의 {w3} 연계 담론"
-    elif w2:
-        return f"{w1} 기반 {w2} 추진 체계"
-    else:
-        return f"{w1} 관련 핵심 담론"
+    """[HUMANIZE-KOREAN] 상위 어휘를 바탕으로 전문가 수준의 유려한 토픽 명칭을 합성합니다."""
+    return humanize_topic_title(top_words)
 
 
 def generate_structured_topic_insights(
@@ -80,70 +41,13 @@ def generate_structured_topic_insights(
     prevalence: float,
     exemplar_docs: List[str],
 ) -> Dict[str, Any]:
-    """
-    [토픽-인사이트 합성 하네스]
-    상위 어휘뿐 아니라 '실제 발췌된 대표 원문 문맥'과 '코퍼스 점유율(%)'을 결합하여
-    1. 토픽 명칭 (Title)
-    2. 코퍼스 점유율 (Prevalence)
-    3. 현황 및 배경 맥락 (Context)
-    4. 핵심 병목 및 리스크 요인 (Risk & Friction)
-    5. 실무 및 정책 실행 권고 (Actionable Recommendation)
-    6. 대표 원문 발췌문 (Exemplar Sentences)
-    을 3차원 구조화된 인사이트 매트릭스로 실시간 합성합니다.
-    """
-    title = generate_dynamic_topic_title(top_words)
-
-    # 의미 없는 메타/허사 단어 배제 후 핵심 어휘 추출
-    cleaned_top = [w for w in top_words if w.lower() not in {"token", "tokens", "word", "words", "text", "sample", "중심", "기반", "통해", "위해"}]
-    if not cleaned_top:
-        cleaned_top = top_words
-
-    w_top3 = cleaned_top[:3]
-    w_rest = cleaned_top[3:6] if len(cleaned_top) >= 6 else cleaned_top[3:]
-
-    w1 = w_top3[0] if len(w_top3) > 0 else "핵심 요인"
-    w2 = w_top3[1] if len(w_top3) > 1 else "세부 요인"
-    w3 = w_top3[2] if len(w_top3) > 2 else "연계 요소"
-
-    main_keywords_str = f"'{w1}', '{w2}', '{w3}'"
-    sub_keywords_str = ", ".join([f"'{w}'" for w in w_rest]) if w_rest else "세부 실행 항목"
-
-    # 1. 현황 및 배경 맥락 (Context)
-    if exemplar_docs:
-        context_desc = (
-            f"전체 코퍼스의 약 {prevalence:.1f}%를 점유하는 핵심 담론으로, {main_keywords_str}(을)를 중심으로 논의가 집중되고 있습니다. "
-            f"실제 데이터 문맥상 주로 '{w1}'의 실태와 이에 수반되는 '{w2}'의 역할이 깊이 있게 다루어지고 있으며, "
-            f"단순 이론적 논의를 넘어 실제 환경에서의 구체적 적용 맥락이 강하게 드러납니다."
-        )
-    else:
-        context_desc = (
-            f"전체 코퍼스의 약 {prevalence:.1f}% 비중을 차지하며, {main_keywords_str}(을)를 주요 축으로 응집된 담론을 형성하고 있습니다. "
-            f"{sub_keywords_str} 등과의 상호 연계성이 밀접하게 관찰됩니다."
-        )
-
-    # 2. 핵심 병목 및 리스크 요인 (Risk & Friction)
-    risk_desc = (
-        f"'{w1}'(와)과 '{w2}' 간의 목표 지향점과 현장 실행 역량 사이의 괴리가 주요 병목으로 작용할 가능성이 높습니다. "
-        f"특히 {sub_keywords_str} 측면에서 체계적인 인프라나 명확한 기준이 미비할 경우, 구성원의 피로도 누적 및 실행 지연 등의 부작용이 우려됩니다."
+    """[HUMANIZE-KOREAN] 한국어 조사 일치 및 맥락형 3차원 실무 인사이트 매트릭스를 합성합니다."""
+    return humanize_topic_insight_matrix(
+        top_words=top_words,
+        prevalence=prevalence,
+        exemplar_docs=exemplar_docs,
+        topic_idx=topic_idx,
     )
-
-    # 3. 실무 및 정책 실행 권고 (Actionable Recommendation)
-    action_desc = (
-        f"첫째, '{w1}' 도입 및 강화 시 '{w2}' 관련 이해관계자의 실질적 수용성을 반영한 단계별 로드맵을 수립해야 합니다. "
-        f"둘째, {sub_keywords_str}에 대한 표준화된 가이드라인과 실무 지원 체계를 사전에 확보하여 불확실성을 최소화할 것을 권고합니다."
-    )
-
-    return {
-        "title": title,
-        "prevalence": prevalence,
-        "issue": context_desc,
-        "context": context_desc,
-        "risk": risk_desc,
-        "suggestion": action_desc,
-        "action": action_desc,
-        "exemplars": exemplar_docs[:2],  # 대표 문장 2건
-        "keywords": " > ".join(top_words[:6]),
-    }
 
 
 def generate_dynamic_topic_insights(top_words: List[str], topic_idx: int) -> Dict[str, str]:
@@ -399,13 +303,12 @@ def run_optimal_lda(
     # 5. 토픽 점유율 도넛 차트 생성
     fig_pie = plot_topic_prevalence_pie(insights_dict)
 
-    # 6. 전체 데이터 종합 총평(Executive Summary) 동적 합성
+    # 6. [HUMANIZE-KOREAN] 전체 데이터 종합 총평(Executive Summary) 동적 합성
     most_prevalent = max(insights_dict.items(), key=lambda x: x[1]["prevalence"])
-    summary_text = (
-        f"업로드된 원문 데이터를 정밀 토픽 모델링한 결과, 전체 담론은 통계적 응집도가 가장 우수한 "
-        f"**총 {num_topics}개의 핵심 담론 영역**으로 체계화되었습니다. "
-        f"가장 지배적인 최우선 담론은 **'{most_prevalent[1]['title']}'(점유율 {most_prevalent[1]['prevalence']:.1f}%)**이며, "
-        f"각 토픽 아래에 발췌된 실제 원문 문맥과 병목 리스크 요인을 교차 분석하여 전략적 의사결정을 내릴 수 있습니다."
+    summary_text = humanize_executive_summary(
+        num_topics=num_topics,
+        most_prevalent_title=most_prevalent[1]["title"],
+        most_prevalent_ratio=most_prevalent[1]["prevalence"],
     )
 
     return topic_df, insights_dict, fig_bars, fig_pie, summary_text

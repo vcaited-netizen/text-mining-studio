@@ -21,12 +21,13 @@ from networkx.algorithms.community import greedy_modularity_communities
 import matplotlib.pyplot as plt
 
 from modules.font_manager import get_font_properties, setup_korean_font
+from modules.korean_humanizer import attach_josa
 
 
 def generate_community_interpretation(comm_words: List[str], comm_total_freq: int = 0) -> Tuple[str, str]:
     """
-    특정 도메인에 종속되지 않고, 업로드된 데이터 내 해당 군집의 상위 핵심 어휘들의
-    연결 구조와 빈도 가중치를 바탕으로 100% 동적으로 군집 명칭과 구조적 맥락을 합성합니다.
+    [HUMANIZE-KOREAN] 특정 도메인에 종속되지 않고, 업로드된 데이터 내 해당 군집의 상위 핵심 어휘들의
+    연결 구조와 빈도 가중치를 바탕으로 한국어 조사를 자동 일치시켜 자연스러운 군집 명칭과 맥락을 합성합니다.
     """
     if not comm_words:
         return "미분류 군집", "소속 단어가 존재하지 않습니다."
@@ -35,22 +36,25 @@ def generate_community_interpretation(comm_words: List[str], comm_total_freq: in
     n_words = len(comm_words)
     freq_str = f"총 {comm_total_freq:,}회 출현" if comm_total_freq > 0 else ""
 
+    w0_wa = attach_josa(top_w[0], "와/과")
+    w1_eul = attach_josa(top_w[1], "을/를") if len(top_w) > 1 else ""
+
     if n_words >= 4:
         name = f"[{top_w[0]} · {top_w[1]}] 중심 {top_w[2]} 연계 클러스터"
         desc = (
-            f"군집의 핵심 매개 허브인 '{top_w[0]}'와(과) '{top_w[1]}'을 구심점으로 삼아, "
-            f"'{top_w[2]}', '{top_w[3]}' 등의 세부 어휘가 강하게 결합된 핵심 의미 군집입니다. "
+            f"군집의 핵심 매개 허브인 '{w0_wa}' '{w1_eul}' 구심점으로 삼아, "
+            f"'{top_w[2]}', '{top_w[3]}' 등의 세부 어휘가 유기적으로 결합된 핵심 의미 군집입니다. "
             f"({n_words}개 키워드 소속, {freq_str})"
         )
     elif n_words == 3:
         name = f"[{top_w[0]} · {top_w[1]}] 기반 {top_w[2]} 클러스터"
         desc = (
-            f"'{top_w[0]}'와(과) '{top_w[1]}' 사이의 높은 상호작용을 바탕으로 '{top_w[2]}' 관련 논의가 "
+            f"'{w0_wa}' '{top_w[1]}' 사이의 긴밀한 상호작용을 바탕으로 '{top_w[2]}' 관련 의제가 "
             f"밀접하게 연결된 복합 담론 영역입니다. ({n_words}개 키워드, {freq_str})"
         )
     elif n_words == 2:
         name = f"[{top_w[0]} ↔ {top_w[1]}] 상호결합 클러스터"
-        desc = f"'{top_w[0]}'와(과) '{top_w[1]}' 두 핵심 어휘 간의 강력한 동출현 쌍을 형성하는 집중 군집입니다."
+        desc = f"'{w0_wa}' '{top_w[1]}' 두 핵심 어휘 간의 강력한 동시 출현 관계를 형성하는 집중 군집입니다."
     else:
         name = f"[{top_w[0]}] 단독 집중 클러스터"
         desc = f"'{top_w[0]}' 키워드를 중심으로 형성된 독립적 의미 노드입니다."
