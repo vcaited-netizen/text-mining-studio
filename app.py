@@ -212,6 +212,18 @@ min_k = st.sidebar.slider("최소 빈도수 (k)", min_value=1, max_value=30, val
 exclude_top_1 = st.sidebar.checkbox("1위 최빈 키워드 제외", value=False, help="너무 포괄적인 대표 주제어(예: '교육')를 제외하고 세부 담론을 확인합니다.")
 min_length = st.sidebar.slider("최소 단어 길이", min_value=1, max_value=5, value=2)
 
+with st.sidebar.expander("🛡️ 스마트 노이즈 필터링 하네스", expanded=True):
+    clean_noise_toggle = st.checkbox(
+        "구조적 잡음 소거 (URL, 이메일, 날짜, 바이라인)",
+        value=True,
+        help="웹 링크, 이메일 주소, 기자명, 날짜/시간 포맷 등 문서 구조적 잡음을 자동 제거합니다.",
+    )
+    filter_max_df = st.checkbox(
+        "초고빈도 배경어 자동 컷 (문서 85% 이상 출현)",
+        value=True,
+        help="전체 문서의 85% 이상에서 무차별 등장하여 도메인 변별력이 없는 공통 배경어를 차단합니다.",
+    )
+
 stopwords_text = st.sidebar.text_area(
     "불용어 목록 (제외 단어)",
     value="경우, 때문, 관련, 도입, 활용, 대한, 통해",
@@ -252,6 +264,8 @@ try:
                 min_length=min_length,
                 stopwords=stopwords_set,
                 replacement_map=st.session_state.approved_synonym_map,
+                strip_structural_noise=clean_noise_toggle,
+                apply_df_filter=filter_max_df,
             )
         else:
             word_counter, doc_tokens = parse_keyword_table(

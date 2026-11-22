@@ -71,6 +71,21 @@ PRONOUN_NUMBER_STOPWORDS: Set[str] = {
     "다수", "전체", "해당", "기타", "각각", "상호", "상대", "타인", "일체", "모두"
 }
 
+# 4. 공허한 추상/기능 명사 (어떤 도메인이든 빈번하나 주제 정보량이 극히 낮은 단어)
+EMPTY_ABSTRACT_NOUNS: Set[str] = {
+    "내용", "부분", "사항", "경우", "정도", "사실", "측면", "이유", "결과", "대상",
+    "과정", "의미", "모습", "상황", "요소", "단계", "현상", "차원", "수준", "문제",
+    "방식", "분야", "형태", "입장", "영역", "관점", "시각", "경향", "배경", "요인",
+    "자체", "하나", "일부", "전반", "가운데", "사안", "특징", "기준", "시점", "상태",
+    "관련", "기반", "통해", "위해", "대해", "토대", "필요", "중요", "효과", "역할"
+}
+
+# 숫자 및 계량 단위 결합 잡음 정규식 (예: 10개, 1위, 2024년, 50% 등)
+NUMERIC_UNIT_PATTERN = re.compile(
+    r'^(\d+|[일이삼사오육칠팔구십백천만억조]+)'
+    r'(개|건|명|원|차|위|월|일|년|시|분|초|층|회|배|점|%|퍼센트|억|조|천|만|kg|km|m|cm|g|ha|평|대|동|호|곳|종|건수|단계|가지|항목|부|페이지|등)$'
+)
+
 # 다분야 통용 도메인 동의어, 축약어 및 유의어 사전 (교육, 기술, 비즈니스, 행정 등)
 EXPANDED_DOMAIN_DICTIONARY: Dict[str, Tuple[str, List[str], str]] = {
     "학교생활기록부": ("학교생활기록부", ["생기부", "학생부", "생활기록부"], "교육 공식 법정 서식 명칭 통일"),
@@ -96,13 +111,56 @@ COMMON_ACRONYM_MAP = EXPANDED_DOMAIN_DICTIONARY
 
 
 # ==============================================================================
-# [2] 텍스트 정규화 유틸리티
+# [2] 텍스트 정규화 및 구조적 노이즈 제거 하네스
 # ==============================================================================
 
-def clean_text(text: str, normalize_repeats: bool = True) -> str:
-    """원문 텍스트를 종합 유니코드 정규화 및 기호 표준화합니다."""
+def clean_structural_noise(text: str) -> str:
+    """
+    1단계: 구조적/형식적 메타 텍스트 및 노이즈 소거 하네스
+    - 웹 링크(URL), 이메일 주소, HTML 태그/엔티티
+    - 전화번호/팩스 번호
+    - 기사 바이라인 (기자 이름, 특파원, 앵커, 언론사 정보, 저작권 문구 등)
+    - 날짜 및 시간 표기 (예: 2024.05.12, 2023년 10월, 오전 10시 등)
+    """
     if not text:
         return ""
+
+    # 1. HTML 태그 및 엔티티 제거
+    text = re.sub(r'<[^>]+>', ' ', text)
+    text = re.sub(r'&[a-zA-Z0-9#]+;', ' ', text)
+
+    # 2. URL 링크 제거
+    text = re.sub(r'https?://[^\s<>"]+|www\.[^\s<>"]+', ' ', text)
+
+    # 3. 이메일 주소 제거
+    text = re.sub(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', ' ', text)
+
+    # 4. 전화번호 / 팩스 번호 제거
+    text = re.sub(r'\b\d{2,4}[-.\s]\d{3,4}[-.\s]\d{4}\b', ' ', text)
+
+    # 5. 뉴스/문서 바이라인 및 저작권 안내 문구 소거
+    text = re.sub(r'\[[^\]]*?(?:기자|특파원|뉴스|제공|출처|사진|그래픽)[^\]]*?\]', ' ', text)
+    text = re.sub(r'\([^\)]*?(?:기자|특파원|뉴스|제공|출처|사진|그래픽)[^\)]*?\)', ' ', text)
+    text = re.sub(r'무단\s*전재.*?(?:재배포|금지)', ' ', text)
+    text = re.sub(r'저작권자.*?(?:재배포|금지)', ' ', text)
+    text = re.sub(r'[가-힣]{2,4}\s*(?:기자|특파원|앵커|연구원|사무관|전문위원)\b', ' ', text)
+
+    # 6. 날짜 및 시간 표기 제거 (예: 2024년 5월 12일, 2024.05.12, 14시 30분)
+    text = re.sub(r'\b\d{2,4}[년./-]\s*\d{1,2}[월./-]\s*\d{1,2}[일]?\b', ' ', text)
+    text = re.sub(r'\b\d{2,4}년\s*\d{1,2}월\b', ' ', text)
+    text = re.sub(r'\b(?:오전|오후)?\s*\d{1,2}시(?:\s*\d{1,2}분)?\b', ' ', text)
+
+    return text
+
+
+def clean_text(text: str, normalize_repeats: bool = True, strip_structural_noise: bool = True) -> str:
+    """원문 텍스트를 구조적 노이즈 소거 및 종합 유니코드 정규화, 기호 표준화합니다."""
+    if not text:
+        return ""
+
+    # 1. 1단계 구조적 노이즈(URL, 이메일, 바이라인, 날짜 등) 소거
+    if strip_structural_noise:
+        text = clean_structural_noise(text)
 
     # 1. 유니코드 NFKC 정규화
     text = unicodedata.normalize("NFKC", text)
@@ -139,11 +197,24 @@ class KoreanNLPPreprocessor:
     """
     0-Gap Compound Noun Preservation & Strict Physical Adjacency 형태소 전처리기.
     """
-    def __init__(self, stopwords: Optional[Set[str]] = None):
+    def __init__(
+        self,
+        stopwords: Optional[Set[str]] = None,
+        include_cliche_filter: bool = True,
+        include_empty_nouns: bool = True,
+    ):
         if not _KIWI_AVAILABLE:
             raise ImportError("kiwipiepy 패키지가 설치되어 있지 않습니다.")
         self.kiwi = Kiwi()
-        self.stopwords = set(GRAMMAR_STOPWORDS) | set(PRONOUN_NUMBER_STOPWORDS)
+        
+        # 3단계: 문법/의존명사 + 대명사/수사 + (선택적) 보고서 상투어 + 공허한 추상명사
+        combined_stops = set(GRAMMAR_STOPWORDS) | set(PRONOUN_NUMBER_STOPWORDS)
+        if include_cliche_filter:
+            combined_stops.update(REPORT_CLICHE_STOPWORDS)
+        if include_empty_nouns:
+            combined_stops.update(EMPTY_ABSTRACT_NOUNS)
+            
+        self.stopwords = combined_stops
         if stopwords:
             self.stopwords.update(stopwords)
 
@@ -254,20 +325,31 @@ class KoreanNLPPreprocessor:
                         "len": t.len,
                     })
 
-        # 2. 치환 맵(동의어 수렴) 및 불용어 필터링
+        # 2. 치환 맵(동의어 수렴) 및 다단계 불용어/계량 단위 필터링
         valid_nouns = []
         for item in processed_nouns:
             form = item["form"]
             if replacement_map and form in replacement_map:
                 form = replacement_map[form]
 
-            if len(form) >= min_word_len and form not in all_stopwords:
-                valid_nouns.append({
-                    "form": form,
-                    "tag": item["tag"],
-                    "start": item["start"],
-                    "len": item["len"],
-                })
+            if len(form) < min_word_len or form in all_stopwords:
+                continue
+
+            # 2단계: 순수 숫자 및 계량 단위 결합 잡음(10개, 1위, 50% 등) 원천 차단
+            if form.isdigit() or re.match(r'^\d+$', form):
+                continue
+            if NUMERIC_UNIT_PATTERN.match(form):
+                continue
+            digit_count = sum(1 for ch in form if ch.isdigit())
+            if digit_count > 0 and (digit_count / len(form)) >= 0.5:
+                continue
+
+            valid_nouns.append({
+                "form": form,
+                "tag": item["tag"],
+                "start": item["start"],
+                "len": item["len"],
+            })
 
         # 3. 단일 키워드 빈도 집계
         noun_forms = [tok["form"] for tok in valid_nouns]
@@ -598,11 +680,16 @@ def process_raw_text(
     stopwords: Optional[Set[str]] = None,
     replacement_map: Optional[Dict[str, str]] = None,
     auto_normalize: bool = True,
+    strip_structural_noise: bool = True,
+    apply_df_filter: bool = True,
+    max_df_ratio: float = 0.85,
 ) -> Tuple[Counter, List[List[str]]]:
     """
-    유형 A 데이터를 받아 0-Gap 복합명사 보존 및 백그라운드 무개입 자동 표기수렴을 적용한
+    유형 A 데이터를 받아 4단계 스마트 노이즈 필터링 하네스 및
+    0-Gap 복합명사 보존, 백그라운드 무개입 자동 표기수렴을 적용한
     (단어 빈도 카운터, 문서별 토큰 리스트)를 반환합니다.
-    - auto_normalize=True: 기호 변형(·, -, 공백), 괄호 약어, 공용 축약어를 백그라운드에서 100% 무클릭 자동 통합
+    - strip_structural_noise=True: URL, 이메일, 바이라인, 날짜/시간 정규식 1단계 원천 소거
+    - apply_df_filter=True: 전체 문서의 85% 이상에 나타나는 도메인 진부어(배경 잡음) 4단계 자동 컷
     """
     prep = get_korean_preprocessor()
 
@@ -618,6 +705,11 @@ def process_raw_text(
         full_text = "\n".join(lines)
     else:
         raise TypeError("데이터는 str 또는 pd.DataFrame 형식이어야 합니다.")
+
+    # 1단계 구조적 노이즈(URL, 이메일, 기자/날짜 등) 소거 적용
+    if strip_structural_noise:
+        lines = [clean_structural_noise(l) for l in lines]
+        lines = [l for l in lines if l and l.strip()]
 
     # 1. 1차 어휘 수집
     temp_tokens = []
@@ -651,6 +743,16 @@ def process_raw_text(
         if line_tokens:
             doc_tokens.append(line_tokens)
             counter.update(line_tokens)
+
+    # 4단계 통계적 배경어(Max-DF Outlier) 필터링 (3문서 이상인 경우)
+    if apply_df_filter and len(doc_tokens) >= 3:
+        doc_tokens, outlier_stops = filter_document_frequency_outliers(
+            doc_tokens, max_df_ratio=max_df_ratio
+        )
+        if outlier_stops:
+            counter = Counter()
+            for doc in doc_tokens:
+                counter.update(doc)
 
     return counter, doc_tokens
 
@@ -762,6 +864,116 @@ def filter_and_rank_keywords(
     }
 
     return df, metadata
+
+
+# ==============================================================================
+# [6] 4단계 스마트 노이즈 필터링 통합 하네스 (Noise-Filtering Harness)
+# ==============================================================================
+
+def filter_document_frequency_outliers(
+    doc_tokens: List[List[str]],
+    max_df_ratio: float = 0.85,
+    min_df: int = 1,
+) -> Tuple[List[List[str]], Set[str]]:
+    """
+    4단계: 통계적 문서 빈도(Document Frequency) 기반 배경어 오토-컷 하네스
+    - 전체 문서의 max_df_ratio(기본 85%) 이상에서 무차별 등장하는 '도메인 공통 배경어(Background Noise)' 식별 및 제거
+    - 최소 문서 수(min_df) 미만인 오타/극단적 희귀어 제거
+    """
+    total_docs = len(doc_tokens)
+    if total_docs < 3:
+        return doc_tokens, set()
+
+    # 각 단어가 몇 개의 문서에 등장하는지(DF) 계산
+    doc_freq: Counter = Counter()
+    for doc in doc_tokens:
+        unique_terms = set(doc)
+        for term in unique_terms:
+            doc_freq[term] += 1
+
+    max_doc_limit = int(total_docs * max_df_ratio)
+    outlier_stopwords: Set[str] = set()
+
+    for term, df in doc_freq.items():
+        if df >= max_doc_limit and max_doc_limit > 0:
+            outlier_stopwords.add(term)
+        elif df < min_df:
+            outlier_stopwords.add(term)
+
+    # 필터링 적용된 새 doc_tokens 생성
+    filtered_doc_tokens = [
+        [term for term in doc if term not in outlier_stopwords]
+        for doc in doc_tokens
+    ]
+    return filtered_doc_tokens, outlier_stopwords
+
+
+class NoiseFilteringHarness:
+    """
+    [4단계 계층형 텍스트 마이닝 노이즈 제거 하네스]
+    1. 구조적 잡음 소거: URL, 이메일, HTML, 전화번호, 언론사 바이라인, 날짜/시간
+    2. 계량/단위어 차단: '10개', '1위', '50%' 등 순수 숫자 및 단위 결합어
+    3. 공허명사 & 상투어 필터: '내용', '부분', '방안', '현황', '시사점' 등 정보량 0인 명사
+    4. 통계적 배경어 오토-컷: 전체 문서의 85% 이상에 나타나는 도메인 진부어 차단
+    """
+    def __init__(
+        self,
+        strip_structural: bool = True,
+        filter_numeric_units: bool = True,
+        filter_cliche_empty: bool = True,
+        max_df_ratio: float = 0.85,
+    ):
+        self.strip_structural = strip_structural
+        self.filter_numeric_units = filter_numeric_units
+        self.filter_cliche_empty = filter_cliche_empty
+        self.max_df_ratio = max_df_ratio
+        self.prep = KoreanNLPPreprocessor(
+            include_cliche_filter=filter_cliche_empty,
+            include_empty_nouns=filter_cliche_empty,
+        )
+
+    def clean_raw_text(self, text: str) -> str:
+        """1단계 구조적 잡음 제거 및 정규화 수행"""
+        if self.strip_structural:
+            text = clean_structural_noise(text)
+        return clean_text(text, strip_structural_noise=self.strip_structural)
+
+    def process_corpus(
+        self,
+        texts: List[str],
+        min_length: int = 2,
+        apply_df_filter: bool = True,
+    ) -> Dict[str, Any]:
+        """말뭉치 전체에 대해 4단계 하네스를 일괄 적용하여 정제된 토큰과 메타데이터 반환"""
+        cleaned_lines = [self.clean_raw_text(t) for t in texts if t and t.strip()]
+        
+        counter = Counter()
+        doc_tokens: List[List[str]] = []
+
+        for line in cleaned_lines:
+            res = self.prep.extract_keywords_and_ngrams(line, min_word_len=min_length)
+            tokens = res["tokens"]
+            if tokens:
+                doc_tokens.append(tokens)
+                counter.update(tokens)
+
+        outlier_words = set()
+        if apply_df_filter and len(doc_tokens) >= 3:
+            doc_tokens, outlier_words = filter_document_frequency_outliers(
+                doc_tokens, max_df_ratio=self.max_df_ratio
+            )
+            # 카운터 갱신
+            counter = Counter()
+            for doc in doc_tokens:
+                counter.update(doc)
+
+        return {
+            "tokens": [t for doc in doc_tokens for t in doc],
+            "doc_tokens": doc_tokens,
+            "keyword_counts": counter,
+            "outlier_words_filtered": list(outlier_words),
+            "doc_count": len(doc_tokens),
+        }
 
 
 # ==============================================================================
