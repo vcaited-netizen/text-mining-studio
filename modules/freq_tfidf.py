@@ -232,18 +232,65 @@ def apply_domain_adjustments(
     return df, adjusted_dict
 
 
+# 흰색 배경(#FFFFFF)에서 완벽한 가독성과 단어별 구별도를 보장하는 고대비 비비드 컬러 팔레트
+FREQ_VIVID_PALETTE = [
+    "#1E3A8A",  # 딥 네이비
+    "#B91C1C",  # 선명한 크림슨 레드
+    "#047857",  # 딥 에메랄드 그린
+    "#C2410C",  # 짙은 번트 오렌지
+    "#4338CA",  # 로열 인디고
+    "#0F766E",  # 딥 틸(청록)
+    "#6D28D9",  # 비비드 퍼플
+    "#BE185D",  # 딥 마젠타 로즈
+    "#15803D",  # 리치 포레스트 그린
+    "#0369A1",  # 딥 코발트 사이언
+    "#9A3412",  # 러스틱 테라코타
+    "#1E293B",  # 다크 슬레이트
+]
+
+TFIDF_JEWEL_PALETTE = [
+    "#581C87",  # 딥 로열 바이올렛
+    "#1D4ED8",  # 선명한 코발트 블루
+    "#92400E",  # 딥 앰버 다크
+    "#0E7490",  # 다크 틸 / 오션
+    "#9F1239",  # 딥 루비 와인
+    "#065F46",  # 딥 제이드 에메랄드
+    "#4C1D95",  # 딥 인디고 퍼플
+    "#B45309",  # 웜 번트 앰버
+    "#155E75",  # 딥 사이언 블루
+    "#831843",  # 딥 크림슨 베리
+    "#166534",  # 다크 에버그린
+    "#0F172A",  # 딥 미드나잇 챠콜
+]
+
+
+def _get_vivid_color_func(palette: List[str]):
+    """
+    단어별로 고대비 팔레트에서 결정론적(해시 기반)으로 선명하고 짙은 색상을 배정하여
+    흰 배경에서도 단어가 흐려지거나 묻히지 않고 눈에 확 띄도록 하는 색상 함수를 생성합니다.
+    """
+    def color_func(word, font_size=None, position=None, orientation=None, random_state=None, **kwargs):
+        hash_val = sum(ord(c) for c in str(word))
+        return palette[hash_val % len(palette)]
+    return color_func
+
+
 def generate_wordcloud_figure(
     word_weights: Dict[str, float],
     title: str = "워드클라우드",
-    colormap: str = "Blues",
-    width: int = 800,
-    height: int = 450,
+    colormap: Optional[str] = None,
+    color_func: Optional[Any] = None,
+    width: int = 850,
+    height: int = 480,
     background_color: str = "white",
     max_words: int = 100,
+    min_font_size: int = 12,
 ) -> plt.Figure:
     """
     단어 가중치 딕셔너리를 기반으로 한글 워드클라우드 Matplotlib Figure를 생성합니다.
-    WordCloud 패키지가 없을 경우 깔끔한 텍스트 바 차트로 대체 렌더링합니다.
+    기본적으로 흰 배경에서 가독성이 극대화된 고대비 비비드 컬러 함수를 적용하여
+    어떤 단어도 흐리거나 묻히지 않고 또렷하게 렌더링합니다.
+    WordCloud 패키지가 없을 경우 깔끔한 고대비 가로 바 차트로 대체 렌더링합니다.
     """
     font_path = get_font_path()
     font_prop = get_font_properties()
@@ -261,8 +308,8 @@ def generate_wordcloud_figure(
         sorted_top = sorted(valid_weights.items(), key=lambda x: x[1], reverse=True)[:15]
         words = [x[0] for x in sorted_top][::-1]
         vals = [x[1] for x in sorted_top][::-1]
-        fig, ax = plt.subplots(figsize=(7, 4.5), dpi=130)
-        ax.barh(words, vals, color="#3B82F6")
+        fig, ax = plt.subplots(figsize=(7, 4.5), dpi=140)
+        ax.barh(words, vals, color="#1D4ED8")
         ax.set_title(f"{title} (WordCloud 대체 바 차트)", fontproperties=font_prop, fontsize=12, weight="bold")
         for label in ax.get_yticklabels():
             label.set_fontproperties(font_prop)
@@ -271,19 +318,29 @@ def generate_wordcloud_figure(
         fig.tight_layout()
         return fig
 
-    wc = WordCloud(
-        font_path=font_path if font_path else None,
-        width=width,
-        height=height,
-        background_color=background_color,
-        colormap=colormap,
-        max_words=max_words,
-        prefer_horizontal=0.9,
-        random_state=42,
-    )
+    wc_kwargs = {
+        "font_path": font_path if font_path else None,
+        "width": width,
+        "height": height,
+        "background_color": background_color,
+        "max_words": max_words,
+        "min_font_size": min_font_size,
+        "margin": 3,
+        "prefer_horizontal": 0.9,
+        "random_state": 42,
+    }
+
+    if color_func is not None:
+        wc_kwargs["color_func"] = color_func
+    elif colormap is not None:
+        wc_kwargs["colormap"] = colormap
+    else:
+        wc_kwargs["color_func"] = _get_vivid_color_func(FREQ_VIVID_PALETTE)
+
+    wc = WordCloud(**wc_kwargs)
     wc.generate_from_frequencies(valid_weights)
 
-    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=150)
+    fig, ax = plt.subplots(figsize=(8.5, 4.8), dpi=160)
     ax.imshow(wc, interpolation="bilinear")
     ax.set_title(title, fontproperties=font_prop, fontsize=13, weight="bold", pad=12)
     ax.axis("off")
@@ -299,20 +356,26 @@ def generate_dual_wordclouds(
 ) -> Tuple[plt.Figure, plt.Figure]:
     """
     빈도 기반 워드클라우드와 (도메인 보정) TF-IDF 기반 워드클라우드 2종을 생성하여 반환합니다.
+    두 워드클라우드 모두 흰 배경에서 대비가 뚜렷하고 단어별로 확연히 구별되는
+    독자적인 고대비 비비드 멀티컬러 팔레트를 적용합니다.
     """
     sorted_freq = dict(sorted(freq_dict.items(), key=lambda x: x[1], reverse=True)[:top_n])
     sorted_tfidf = dict(sorted(tfidf_dict.items(), key=lambda x: x[1], reverse=True)[:top_n])
 
+    # [유형 1] 출현 빈도 기반: 다채롭고 강렬한 모던 비비드 멀티컬러 팔레트
     fig_freq = generate_wordcloud_figure(
         sorted_freq,
         title="[유형 1] 출현 빈도(Frequency) 기반 워드클라우드",
-        colormap="Blues",
+        color_func=_get_vivid_color_func(FREQ_VIVID_PALETTE),
+        min_font_size=12,
     )
 
+    # [유형 2] TF-IDF 기반: 프리미엄 딥 쥬얼 & 테크 하이콘트라스트 팔레트
     fig_tfidf = generate_wordcloud_figure(
         sorted_tfidf,
         title="[유형 2] 도메인 보정 TF-IDF 가중치 기반 워드클라우드",
-        colormap="viridis",
+        color_func=_get_vivid_color_func(TFIDF_JEWEL_PALETTE),
+        min_font_size=12,
     )
 
     return fig_freq, fig_tfidf
