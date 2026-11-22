@@ -1,8 +1,0 @@
---- WHERE PYTHON --- 
-C:\Users\vc786\AppData\Local\Microsoft\WindowsApps\python.exe
---- WHERE PY --- 
-C:\Users\vc786\AppData\Local\Microsoft\WindowsApps\py.exe
---- WHERE STREAMLIT --- 
-INFO: Could not find files for the given pattern(s).
---- PATH --- 
-C:/Users/vc786/.gemini/antigravity/bin;C:\Users\vc786\AppData\Roaming\Antigravity\bin;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0\;C:\WINDOWS\System32\OpenSSH\;C:\Program Files\dotnet\;C:\Program Files\nodejs\;C:\Program Files\Git\cmd;C:\Users\vc786\AppData\Local\Microsoft\WindowsApps;C:\Users\vc786\AppData\Local\Python\bin;C:\Users\vc786\AppData\Local\Programs\Microsoft VS Code\bin;C:\Users\vc786\AppData\Roaming\npm 
