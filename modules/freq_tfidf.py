@@ -379,3 +379,185 @@ def generate_dual_wordclouds(
     )
 
     return fig_freq, fig_tfidf
+
+
+def plot_top100_horizontal_bars(freq_df: pd.DataFrame, top_n: int = 100) -> plt.Figure:
+    """
+    상위 100개(또는 최대 top_n개) 키워드를 2열(1~50위 vs 51~100위) 분할 수평 막대 그래프로 렌더링합니다.
+    스크롤 없이 100개 어휘의 순위와 빈도수를 한눈에 완벽히 비교·식별할 수 있습니다.
+    """
+    font_prop = get_font_properties()
+    df_sub = freq_df.head(top_n).copy()
+    n_words = len(df_sub)
+
+    if n_words == 0:
+        fig, ax = plt.subplots(figsize=(8, 4))
+        ax.text(0.5, 0.5, "표시할 키워드가 없습니다.", ha="center", va="center", fontproperties=font_prop, fontsize=12)
+        ax.axis("off")
+        return fig
+
+    # 50개 이하일 경우 단일 열 차트
+    if n_words <= 50:
+        fig, ax = plt.subplots(figsize=(9, max(5.0, n_words * 0.28)), dpi=130)
+        chart_data = df_sub.iloc[::-1]
+        bars = ax.barh(chart_data["키워드"], chart_data["빈도수"], color="#2563EB", edgecolor="#1D4ED8", height=0.68)
+        ax.set_title(f"상위 TOP {n_words} 핵심 키워드 출현 빈도수", fontproperties=font_prop, fontsize=13, weight="bold", pad=12)
+        ax.set_xlabel("출현 빈도수", fontproperties=font_prop, fontsize=10)
+        for label in ax.get_yticklabels():
+            label.set_fontproperties(font_prop)
+            label.set_fontsize(9)
+        max_val = max(chart_data["빈도수"]) if not chart_data.empty else 1
+        for bar in bars:
+            w = bar.get_width()
+            ax.text(w + (max_val * 0.015), bar.get_y() + bar.get_height() / 2, f"{int(w)}", va="center", ha="left", fontproperties=font_prop, fontsize=8)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.grid(axis="x", linestyle="--", alpha=0.3)
+        fig.tight_layout()
+        return fig
+
+    # 51~100개: 좌측 (1~50위), 우측 (51~100위) 2열 분할 레이아웃
+    half = 50
+    left_df = df_sub.iloc[:half].copy()
+    right_df = df_sub.iloc[half:n_words].copy()
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 13.5), dpi=140)
+
+    # 좌측: 1 ~ 50위
+    left_chart = left_df.iloc[::-1]
+    left_bars = ax1.barh(left_chart["키워드"], left_chart["빈도수"], color="#2563EB", edgecolor="#1D4ED8", height=0.7)
+    ax1.set_title(f"[1위 ~ {half}위] 최상위 핵심 담론 어휘군", fontproperties=font_prop, fontsize=12, weight="bold", pad=10, color="#1E3A8A")
+    ax1.set_xlabel("출현 빈도수", fontproperties=font_prop, fontsize=9)
+    for label in ax1.get_yticklabels():
+        label.set_fontproperties(font_prop)
+        label.set_fontsize(8.5)
+    max_left = max(left_chart["빈도수"]) if not left_chart.empty else 1
+    for bar in left_bars:
+        w = bar.get_width()
+        ax1.text(w + (max_left * 0.015), bar.get_y() + bar.get_height() / 2, f"{int(w)}", va="center", ha="left", fontproperties=font_prop, fontsize=7.5)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+    ax1.grid(axis="x", linestyle="--", alpha=0.3)
+
+    # 우측: 51 ~ 100위
+    right_chart = right_df.iloc[::-1]
+    right_bars = ax2.barh(right_chart["키워드"], right_chart["빈도수"], color="#0D9488", edgecolor="#0F766E", height=0.7)
+    ax2.set_title(f"[{half + 1}위 ~ {n_words}위] 확장 및 전문 세부 어휘군", fontproperties=font_prop, fontsize=12, weight="bold", pad=10, color="#065F46")
+    ax2.set_xlabel("출현 빈도수", fontproperties=font_prop, fontsize=9)
+    for label in ax2.get_yticklabels():
+        label.set_fontproperties(font_prop)
+        label.set_fontsize(8.5)
+    max_right = max(right_chart["빈도수"]) if not right_chart.empty else 1
+    for bar in right_bars:
+        w = bar.get_width()
+        ax2.text(w + (max_right * 0.02), bar.get_y() + bar.get_height() / 2, f"{int(w)}", va="center", ha="left", fontproperties=font_prop, fontsize=7.5)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+    ax2.grid(axis="x", linestyle="--", alpha=0.3)
+
+    fig.suptitle(f"코퍼스 상위 TOP {n_words} 핵심 어휘 출현 빈도수 랭킹 (전수 비교)", fontproperties=font_prop, fontsize=14, weight="bold", y=0.995)
+    fig.tight_layout(rect=[0, 0, 1, 0.98])
+    return fig
+
+
+def plot_top100_pareto_curve(freq_df: pd.DataFrame, top_n: int = 100) -> plt.Figure:
+    """
+    상위 100개 키워드의 랭크-빈도 분포(지프의 법칙) 및 누적 점유율 파레토(Pareto) 곡선을 렌더링합니다.
+    어휘의 집중도와 롱테일(Long-Tail) 분포 구조를 한눈에 직관적으로 파악할 수 있습니다.
+    """
+    font_prop = get_font_properties()
+    df_sub = freq_df.head(top_n).copy().reset_index(drop=True)
+    n_words = len(df_sub)
+
+    if n_words == 0:
+        fig, ax = plt.subplots(figsize=(8, 4))
+        ax.text(0.5, 0.5, "표시할 데이터가 없습니다.", ha="center", va="center", fontproperties=font_prop, fontsize=12)
+        ax.axis("off")
+        return fig
+
+    total_corpus_freq = freq_df["빈도수"].sum() if "빈도수" in freq_df.columns else 1
+    df_sub["누적빈도"] = df_sub["빈도수"].cumsum()
+    df_sub["누적비율"] = (df_sub["누적빈도"] / total_corpus_freq) * 100.0
+
+    fig, ax1 = plt.subplots(figsize=(11, 4.6), dpi=140)
+
+    ranks = list(range(1, n_words + 1))
+    bar_colors = ["#1E3A8A" if r <= 10 else "#2563EB" if r <= 30 else "#93C5FD" for r in ranks]
+
+    ax1.bar(ranks, df_sub["빈도수"], color=bar_colors, alpha=0.85, width=0.8, label="단어별 빈도수")
+    ax1.set_xlabel("어휘 빈도 순위 (Rank 1 ~ N)", fontproperties=font_prop, fontsize=10)
+    ax1.set_ylabel("개별 출현 빈도수", fontproperties=font_prop, fontsize=10, color="#1E3A8A")
+    ax1.tick_params(axis="y", labelcolor="#1E3A8A")
+    ax1.grid(axis="y", linestyle="--", alpha=0.3)
+
+    # 우측 Y축: 누적 점유율 곡선
+    ax2 = ax1.twinx()
+    ax2.plot(ranks, df_sub["누적비율"], color="#DC2626", linewidth=2.2, label="누적 코퍼스 점유율(%)")
+    ax2.set_ylabel("누적 코퍼스 점유율 (%)", fontproperties=font_prop, fontsize=10, color="#DC2626")
+    ax2.tick_params(axis="y", labelcolor="#DC2626")
+    ax2.set_ylim(0, 105)
+
+    # 80% 파레토 기준선
+    ax2.axhline(80, color="#B91C1C", linestyle=":", linewidth=1.2, alpha=0.7)
+    ax2.text(n_words * 0.02, 82, "파레토 80% 기준선", fontproperties=font_prop, fontsize=8, color="#B91C1C", weight="bold")
+
+    # 상위 10개 키워드 중 주요 단어 텍스트 표시
+    for i in range(min(5, n_words)):
+        w = df_sub.loc[i, "키워드"]
+        f = df_sub.loc[i, "빈도수"]
+        ax1.annotate(
+            w,
+            xy=(i + 1, f),
+            xytext=(i + 1, f + (max(df_sub["빈도수"]) * 0.05)),
+            ha="center",
+            fontproperties=font_prop,
+            fontsize=8.5,
+            weight="bold",
+            arrowprops=dict(arrowstyle="->", color="#1E3A8A", lw=0.8),
+        )
+
+    ax1.set_title(f"TOP {n_words} 어휘 랭크-빈도 분포 및 누적 점유율 (지프-파레토 롱테일 곡선)", fontproperties=font_prop, fontsize=12, weight="bold", pad=12)
+    ax1.spines["top"].set_visible(False)
+    ax2.spines["top"].set_visible(False)
+
+    fig.tight_layout()
+    return fig
+
+
+def get_top100_concentration_summary(freq_df: pd.DataFrame, top_n: int = 100) -> Dict[str, Any]:
+    """
+    상위 어휘들의 코퍼스 집중도 및 롱테일 어휘 다양성 지표를 계산하여 반환합니다.
+    """
+    total_freq = int(freq_df["빈도수"].sum()) if not freq_df.empty else 0
+    total_vocab = len(freq_df)
+    if total_freq == 0:
+        return {
+            "total_vocab": 0,
+            "total_freq": 0,
+            "top10_share": 0.0,
+            "top30_share": 0.0,
+            "top100_share": 0.0,
+            "pareto_80_rank": 0,
+        }
+
+    top10_freq = int(freq_df.head(10)["빈도수"].sum())
+    top30_freq = int(freq_df.head(30)["빈도수"].sum())
+    top100_freq = int(freq_df.head(top_n)["빈도수"].sum())
+
+    top10_share = round((top10_freq / total_freq) * 100.0, 1)
+    top30_share = round((top30_freq / total_freq) * 100.0, 1)
+    top100_share = round((top100_freq / total_freq) * 100.0, 1)
+
+    # 80% 누적 점유 순위
+    cumsum = freq_df["빈도수"].cumsum()
+    pareto_idx = (cumsum >= total_freq * 0.8).idxmax() if (cumsum >= total_freq * 0.8).any() else len(freq_df)
+    pareto_80_rank = int(pareto_idx) + 1
+
+    return {
+        "total_vocab": total_vocab,
+        "total_freq": total_freq,
+        "top10_share": top10_share,
+        "top30_share": top30_share,
+        "top100_share": top100_share,
+        "pareto_80_rank": pareto_80_rank,
+    }

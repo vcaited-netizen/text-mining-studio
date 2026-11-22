@@ -33,6 +33,9 @@ from modules.freq_tfidf import (
     compute_tfidf,
     apply_domain_adjustments,
     generate_dual_wordclouds,
+    plot_top100_horizontal_bars,
+    plot_top100_pareto_curve,
+    get_top100_concentration_summary,
 )
 from modules.ngram_analyzer import (
     extract_word_ngrams,
@@ -459,6 +462,45 @@ with tab1:
         st.pyplot(fig_bar)
         st.session_state.all_generated_charts["03_상위키워드_출현빈도_바차트"] = fig_bar
         plt.close(fig_bar)
+
+        # ----------------------------------------------------
+        # TOP 100 어휘 전수 랭킹 및 지프-파레토 롱테일 분석
+        # ----------------------------------------------------
+        st.markdown("---")
+        st.subheader("📊 코퍼스 TOP 100 어휘 전수 랭킹 및 롱테일(Zipf-Pareto) 분석")
+        st.caption("상위 15개 핵심 단어 외에도 코퍼스 전반을 구성하는 상위 100대 어휘의 전수 순위, 빈도수 및 누적 점유율을 심층 분석합니다.")
+
+        actual_top_cnt = min(100, len(freq_df))
+        top100_metrics = get_top100_concentration_summary(freq_df, top_n=100)
+
+        # 4대 어휘 집중도 핵심 지표
+        m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+        with m_col1:
+            st.metric("분석 대상 어휘", f"TOP {actual_top_cnt}개", f"전체 고유어휘 {top100_metrics['total_vocab']:,}개")
+        with m_col2:
+            st.metric("상위 10대 어휘 점유율", f"{top100_metrics['top10_share']}%", "핵심 담론 집중도")
+        with m_col3:
+            st.metric("상위 30대 어휘 점유율", f"{top100_metrics['top30_share']}%", "주요 논점 포괄도")
+        with m_col4:
+            st.metric("파레토 80% 도달 순위", f"상위 {top100_metrics['pareto_80_rank']}위", "전체 담론 80% 포섭")
+
+        # 2종 뷰: 2열 전수 랭킹 바 차트 & 지프-파레토 곡선
+        t100_tab1, t100_tab2 = st.tabs([
+            f"📋 TOP {actual_top_cnt} 2열 전수 랭킹 차트 (1~50위 vs 51~100위)",
+            f"📉 TOP {actual_top_cnt} 롱테일 & 누적 점유율 곡선 (지프의 법칙)",
+        ])
+
+        with t100_tab1:
+            fig_top100_bars = plot_top100_horizontal_bars(freq_df, top_n=100)
+            st.pyplot(fig_top100_bars)
+            st.session_state.all_generated_charts["04_TOP100_어휘_전수랭킹_바차트"] = fig_top100_bars
+            plt.close(fig_top100_bars)
+
+        with t100_tab2:
+            fig_top100_pareto = plot_top100_pareto_curve(freq_df, top_n=100)
+            st.pyplot(fig_top100_pareto)
+            st.session_state.all_generated_charts["05_TOP100_롱테일_파레토곡선"] = fig_top100_pareto
+            plt.close(fig_top100_pareto)
 
 # ------------------------------------------
 # Tab 2: N-gram 연어 분석 (2, 3, 4-gram 자동 렌더링)
