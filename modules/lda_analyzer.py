@@ -31,18 +31,23 @@ def generate_dynamic_topic_title(top_words: List[str]) -> str:
     데이터의 도메인(교육, 의료, 금융, IT, 마케팅 등)에 상관없이
     가장 자연스럽고 전문적인 토픽 명칭을 실시간으로 동적 합성합니다.
     """
-    if not top_words:
+    # 의미 없는 메타/허사 단어 1차 배제
+    cleaned_top = [w for w in top_words if w.lower() not in {"token", "tokens", "word", "words", "text", "sample", "중심", "기반", "통해", "위해"}]
+    if not cleaned_top:
+        cleaned_top = top_words
+
+    if not cleaned_top:
         return "미분류 담론"
 
-    w1 = top_words[0]
-    w2 = top_words[1] if len(top_words) > 1 else ""
-    w3 = top_words[2] if len(top_words) > 2 else ""
-    w4 = top_words[3] if len(top_words) > 3 else ""
+    w1 = cleaned_top[0]
+    w2 = cleaned_top[1] if len(cleaned_top) > 1 else ""
+    w3 = cleaned_top[2] if len(cleaned_top) > 2 else ""
+    w4 = cleaned_top[3] if len(cleaned_top) > 3 else ""
 
     # 접미사 및 행동/체계/속성 관련 키워드 패턴 감지
-    action_words = [w for w in top_words if any(a in w for a in ["강화", "지원", "도입", "구축", "혁신", "활용", "개선", "확대", "개발", "운영", "관리", "보호"])]
-    system_words = [w for w in top_words if any(s in w for s in ["플랫폼", "시스템", "도구", "체계", "거버넌스", "인프라", "프로그램", "모델", "가이드라인", "정책"])]
-    subject_words = [w for w in top_words if w not in action_words and w not in system_words]
+    action_words = [w for w in cleaned_top if any(a in w for a in ["강화", "지원", "도입", "구축", "혁신", "활용", "개선", "확대", "개발", "운영", "관리", "보호"])]
+    system_words = [w for w in cleaned_top if any(s in w for s in ["플랫폼", "시스템", "도구", "체계", "거버넌스", "인프라", "프로그램", "모델", "가이드라인", "정책"])]
+    subject_words = [w for w in cleaned_top if w not in action_words and w not in system_words]
 
     # 1. 주체 + 시스템 + 행동 결합형
     if subject_words and system_words and action_words:
@@ -87,8 +92,14 @@ def generate_structured_topic_insights(
     을 3차원 구조화된 인사이트 매트릭스로 실시간 합성합니다.
     """
     title = generate_dynamic_topic_title(top_words)
-    w_top3 = top_words[:3]
-    w_rest = top_words[3:6] if len(top_words) >= 6 else top_words[3:]
+
+    # 의미 없는 메타/허사 단어 배제 후 핵심 어휘 추출
+    cleaned_top = [w for w in top_words if w.lower() not in {"token", "tokens", "word", "words", "text", "sample", "중심", "기반", "통해", "위해"}]
+    if not cleaned_top:
+        cleaned_top = top_words
+
+    w_top3 = cleaned_top[:3]
+    w_rest = cleaned_top[3:6] if len(cleaned_top) >= 6 else cleaned_top[3:]
 
     w1 = w_top3[0] if len(w_top3) > 0 else "핵심 요인"
     w2 = w_top3[1] if len(w_top3) > 1 else "세부 요인"

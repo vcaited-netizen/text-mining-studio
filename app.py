@@ -638,46 +638,36 @@ with tab3:
         for t_idx, t_data in res_lda["insights_dict"].items():
             prev_val = t_data.get("prevalence", 0.0)
             exemplar_list = t_data.get("exemplars", [])
-            
-            # 대표 문맥 발췌문 HTML 구성
-            ex_html = ""
-            if exemplar_list:
-                quotes = "<br>".join([f"• <i>\"{ex}\"</i>" for ex in exemplar_list])
-                ex_html = f"""
-                <div style="background-color:#F8FAFC; border-left:3px solid #3B82F6; padding:8px 12px; margin:8px 0 10px 0; border-radius:4px; font-size:0.86rem; color:#1E293B; line-height:1.5;">
-                    <b>💬 [실제 대표 원문 문맥 발췌]</b><br>{quotes}
-                </div>
-                """
 
-            st.markdown(
-                f"""
-                <div class="insight-card">
-                    <div class="insight-title" style="display:flex; justify-content:space-between; align-items:center;">
-                        <div>
-                            <span class="insight-badge">Topic #{t_idx}</span>
-                            <b>{t_data['title']}</b>
+            with st.container(border=True):
+                # 1. 헤더: 토픽 번호, 제목, 점유율 배지
+                col_h1, col_h2 = st.columns([3.5, 1.2])
+                with col_h1:
+                    st.markdown(f"### 🏷️ Topic #{t_idx}: {t_data['title']}")
+                with col_h2:
+                    st.markdown(
+                        f"""
+                        <div style="text-align:right; margin-top:8px;">
+                            <span style="background-color:#EFF6FF; color:#1D4ED8; font-weight:700; padding:6px 12px; border-radius:12px; border:1px solid #BFDBFE; font-size:0.9rem;">
+                                점유율 {prev_val:.1f}%
+                            </span>
                         </div>
-                        <span style="background-color:#EFF6FF; color:#1D4ED8; font-size:0.82rem; font-weight:700; padding:4px 8px; border-radius:12px; border:1px solid #BFDBFE;">
-                            점유율 {prev_val:.1f}%
-                        </span>
-                    </div>
-                    <div style="font-size:0.86rem; color:#64748B; margin-bottom:8px;">
-                        <b>핵심 키워드 가중치 흐름</b>: {t_data['keywords']}
-                    </div>
-                    {ex_html}
-                    <div class="insight-section">
-                        <b>📌 현황 및 배경 맥락</b>: {t_data.get('context', t_data['issue'])}
-                    </div>
-                    <div class="insight-section" style="color:#B45309;">
-                        <b>⚠️ 핵심 병목 및 리스크 요인</b>: {t_data.get('risk', '실행 과정의 체계화 필요')}
-                    </div>
-                    <div class="insight-section" style="color:#1D4ED8;">
-                        <b>💡 실무 및 정책 실행 권고</b>: {t_data.get('action', t_data['suggestion'])}
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                st.markdown(f"<span style='color:#64748B; font-size:0.88rem;'>🔑 <b>핵심 키워드 흐름</b>: {t_data['keywords']}</span>", unsafe_allow_html=True)
+                st.write("")
+
+                # 2. 실제 대표 원문 문맥 발췌 (Exemplar Grounding)
+                if exemplar_list:
+                    quotes_text = "\n\n".join([f"> 💬 *\"{ex}\"*" for ex in exemplar_list])
+                    st.info(f"**[실제 대표 원문 문맥 발췌 Top 2]**\n\n{quotes_text}")
+
+                # 3. 3차원 실무 인사이트 매트릭스
+                st.markdown(f"📌 **현황 및 배경 맥락**: {t_data.get('context', t_data['issue'])}")
+                st.markdown(f"⚠️ **핵심 병목 및 리스크 요인**: :orange[{t_data.get('risk', '실행 과정의 체계화 필요')}]")
+                st.markdown(f"💡 **실무 및 정책 실행 권고**: :blue[{t_data.get('action', t_data['suggestion'])}]")
 
         st.markdown("---")
         # 3. 시각화: 단어 가중치 바 차트 & 점유율 도넛 차트
