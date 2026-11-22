@@ -589,8 +589,19 @@ with tab3:
     # 분석 실행 및 세션 캐싱
     if run_opt_lda_btn or (st.session_state.lda_optimal_res is None) or (st.session_state.lda_optimal_k != chosen_k):
         with st.spinner("단일 최적 토픽 모델링 및 도메인 심층 인사이트를 분석 중입니다..."):
-            topic_df, insights_dict, fig_lda_opt, summary_text = run_optimal_lda(
+            # 실제 원문 문장 리스트 확보
+            corpus_lines = []
+            if isinstance(raw_content, str):
+                corpus_lines = [l.strip() for l in raw_content.splitlines() if len(l.strip()) >= 10]
+            elif isinstance(raw_content, pd.DataFrame):
+                col_t = selected_col if selected_col and selected_col in raw_content.columns else raw_content.columns[0]
+                corpus_lines = [str(x).strip() for x in raw_content[col_t].dropna() if len(str(x).strip()) >= 10]
+            else:
+                corpus_lines = [" ".join(tokens) for tokens in doc_tokens]
+
+            topic_df, insights_dict, fig_lda_opt, fig_pie, summary_text = run_optimal_lda(
                 doc_tokens,
+                raw_corpus=corpus_lines,
                 num_topics=chosen_k,
                 top_words_count=8,
             )
@@ -598,12 +609,14 @@ with tab3:
                 "topic_df": topic_df,
                 "insights_dict": insights_dict,
                 "fig": fig_lda_opt,
+                "fig_pie": fig_pie,
                 "summary": summary_text,
             }
             st.session_state.lda_optimal_k = chosen_k
             st.session_state.report_data["토픽모델링_LDA"] = topic_df
             st.session_state.report_charts["토픽모델링_LDA"] = fig_lda_opt
             st.session_state.all_generated_charts["06_최적LDA_토픽확률분포"] = fig_lda_opt
+            st.session_state.all_generated_charts["06_최적LDA_점유율분포"] = fig_pie
 
     res_lda = st.session_state.lda_optimal_res
 
@@ -619,25 +632,47 @@ with tab3:
             unsafe_allow_html=True,
         )
 
-        # 2. 토픽별 심층 인사이트 카드
-        st.subheader(f"💡 총 {len(res_lda['insights_dict'])}대 핵심 토픽별 실무 인사이트")
+        # 2. 토픽별 심층 인사이트 카드 (실제 원문 문맥 매핑)
+        st.subheader(f"💡 총 {len(res_lda['insights_dict'])}대 핵심 토픽별 실무 심층 인사이트")
 
         for t_idx, t_data in res_lda["insights_dict"].items():
+            prev_val = t_data.get("prevalence", 0.0)
+            exemplar_list = t_data.get("exemplars", [])
+            
+            # 대표 문맥 발췌문 HTML 구성
+            ex_html = ""
+            if exemplar_list:
+                quotes = "<br>".join([f"• <i>\"{ex}\"</i>" for ex in exemplar_list])
+                ex_html = f"""
+                <div style="background-color:#F8FAFC; border-left:3px solid #3B82F6; padding:8px 12px; margin:8px 0 10px 0; border-radius:4px; font-size:0.86rem; color:#1E293B; line-height:1.5;">
+                    <b>💬 [실제 대표 원문 문맥 발췌]</b><br>{quotes}
+                </div>
+                """
+
             st.markdown(
                 f"""
                 <div class="insight-card">
-                    <div class="insight-title">
-                        <span class="insight-badge">Topic #{t_idx}</span>
-                        {t_data['title']}
+                    <div class="insight-title" style="display:flex; justify-content:space-between; align-items:center;">
+                        <div>
+                            <span class="insight-badge">Topic #{t_idx}</span>
+                            <b>{t_data['title']}</b>
+                        </div>
+                        <span style="background-color:#EFF6FF; color:#1D4ED8; font-size:0.82rem; font-weight:700; padding:4px 8px; border-radius:12px; border:1px solid #BFDBFE;">
+                            점유율 {prev_val:.1f}%
+                        </span>
                     </div>
                     <div style="font-size:0.86rem; color:#64748B; margin-bottom:8px;">
-                        <b>핵심 키워드 흐름</b>: {t_data['keywords']}
+                        <b>핵심 키워드 가중치 흐름</b>: {t_data['keywords']}
                     </div>
+                    {ex_html}
                     <div class="insight-section">
-                        <b>🔍 현황 및 핵심 쟁점</b>: {t_data['issue']}
+                        <b>📌 현황 및 배경 맥락</b>: {t_data.get('context', t_data['issue'])}
+                    </div>
+                    <div class="insight-section" style="color:#B45309;">
+                        <b>⚠️ 핵심 병목 및 리스크 요인</b>: {t_data.get('risk', '실행 과정의 체계화 필요')}
                     </div>
                     <div class="insight-section" style="color:#1D4ED8;">
-                        <b>💡 시사점 및 실무 제언</b>: {t_data['suggestion']}
+                        <b>💡 실무 및 정책 실행 권고</b>: {t_data.get('action', t_data['suggestion'])}
                     </div>
                 </div>
                 """,
@@ -645,10 +680,16 @@ with tab3:
             )
 
         st.markdown("---")
-        # 3. 최적 토픽 키워드 확률 분포 바 차트
-        st.subheader("📊 최적 토픽별 키워드 확률 분포 시각화")
-        st.pyplot(res_lda["fig"])
-        plt.close(res_lda["fig"])
+        # 3. 시각화: 단어 가중치 바 차트 & 점유율 도넛 차트
+        st.subheader("📊 최적 토픽 모델링 시각화 분석")
+        col_viz1, col_viz2 = st.columns([1.3, 1.0])
+        with col_viz1:
+            st.pyplot(res_lda["fig"])
+            plt.close(res_lda["fig"])
+        with col_viz2:
+            if "fig_pie" in res_lda and res_lda["fig_pie"]:
+                st.pyplot(res_lda["fig_pie"])
+                plt.close(res_lda["fig_pie"])
 
         st.markdown("---")
         # 4. 정형 요약 테이블

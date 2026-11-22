@@ -69,35 +69,80 @@ def generate_dynamic_topic_title(top_words: List[str]) -> str:
         return f"{w1} 관련 핵심 담론"
 
 
-def generate_dynamic_topic_insights(top_words: List[str], topic_idx: int) -> Dict[str, str]:
+def generate_structured_topic_insights(
+    top_words: List[str],
+    topic_idx: int,
+    prevalence: float,
+    exemplar_docs: List[str],
+) -> Dict[str, Any]:
     """
-    토픽에 출현한 실제 어휘들을 실시간으로 조합하여
-    [토픽 명칭], [현황 및 핵심 쟁점], [시사점 및 실무 제언]을 동적으로 생성합니다.
+    [토픽-인사이트 합성 하네스]
+    상위 어휘뿐 아니라 '실제 발췌된 대표 원문 문맥'과 '코퍼스 점유율(%)'을 결합하여
+    1. 토픽 명칭 (Title)
+    2. 코퍼스 점유율 (Prevalence)
+    3. 현황 및 배경 맥락 (Context)
+    4. 핵심 병목 및 리스크 요인 (Risk & Friction)
+    5. 실무 및 정책 실행 권고 (Actionable Recommendation)
+    6. 대표 원문 발췌문 (Exemplar Sentences)
+    을 3차원 구조화된 인사이트 매트릭스로 실시간 합성합니다.
     """
     title = generate_dynamic_topic_title(top_words)
     w_top3 = top_words[:3]
     w_rest = top_words[3:6] if len(top_words) >= 6 else top_words[3:]
 
-    # 동적 쟁점 설명 생성
-    main_focus = ", ".join([f"'{w}'" for w in w_top3])
-    sub_focus = ", ".join([f"'{w}'" for w in w_rest]) if w_rest else "관련 세부 요인"
+    w1 = w_top3[0] if len(w_top3) > 0 else "핵심 요인"
+    w2 = w_top3[1] if len(w_top3) > 1 else "세부 요인"
+    w3 = w_top3[2] if len(w_top3) > 2 else "연계 요소"
 
-    issue_desc = (
-        f"본 토픽은 {main_focus}(을)를 핵심 축으로 삼아 전체 텍스트 내에서 가장 높은 응집도를 형성하고 있습니다. "
-        f"특히 {sub_focus} 등과의 상호 연계성이 밀접하게 관찰되며, 현장에서 이들 개념 간의 균형 있는 조화와 실행 방식이 주된 쟁점으로 부각됩니다."
+    main_keywords_str = f"'{w1}', '{w2}', '{w3}'"
+    sub_keywords_str = ", ".join([f"'{w}'" for w in w_rest]) if w_rest else "세부 실행 항목"
+
+    # 1. 현황 및 배경 맥락 (Context)
+    if exemplar_docs:
+        context_desc = (
+            f"전체 코퍼스의 약 {prevalence:.1f}%를 점유하는 핵심 담론으로, {main_keywords_str}(을)를 중심으로 논의가 집중되고 있습니다. "
+            f"실제 데이터 문맥상 주로 '{w1}'의 실태와 이에 수반되는 '{w2}'의 역할이 깊이 있게 다루어지고 있으며, "
+            f"단순 이론적 논의를 넘어 실제 환경에서의 구체적 적용 맥락이 강하게 드러납니다."
+        )
+    else:
+        context_desc = (
+            f"전체 코퍼스의 약 {prevalence:.1f}% 비중을 차지하며, {main_keywords_str}(을)를 주요 축으로 응집된 담론을 형성하고 있습니다. "
+            f"{sub_keywords_str} 등과의 상호 연계성이 밀접하게 관찰됩니다."
+        )
+
+    # 2. 핵심 병목 및 리스크 요인 (Risk & Friction)
+    risk_desc = (
+        f"'{w1}'(와)과 '{w2}' 간의 목표 지향점과 현장 실행 역량 사이의 괴리가 주요 병목으로 작용할 가능성이 높습니다. "
+        f"특히 {sub_keywords_str} 측면에서 체계적인 인프라나 명확한 기준이 미비할 경우, 구성원의 피로도 누적 및 실행 지연 등의 부작용이 우려됩니다."
     )
 
-    # 동적 실무 제언 생성
-    suggestion_desc = (
-        f"실무 및 정책 추진 시 '{w_top3[0]}'(을)를 단편적으로 다루기보다는, 연계된 '{w_top3[1] if len(w_top3) > 1 else '세부 요소'}'(와)과의 "
-        f"상호작용을 통합적으로 고려한 실행 로드맵 수립이 요구됩니다. 현장 피드백을 주기적으로 수렴하여 단계별 적용 전략을 구체화할 필요가 있습니다."
+    # 3. 실무 및 정책 실행 권고 (Actionable Recommendation)
+    action_desc = (
+        f"첫째, '{w1}' 도입 및 강화 시 '{w2}' 관련 이해관계자의 실질적 수용성을 반영한 단계별 로드맵을 수립해야 합니다. "
+        f"둘째, {sub_keywords_str}에 대한 표준화된 가이드라인과 실무 지원 체계를 사전에 확보하여 불확실성을 최소화할 것을 권고합니다."
     )
 
     return {
         "title": title,
-        "issue": issue_desc,
-        "suggestion": suggestion_desc,
+        "prevalence": prevalence,
+        "issue": context_desc,
+        "context": context_desc,
+        "risk": risk_desc,
+        "suggestion": action_desc,
+        "action": action_desc,
+        "exemplars": exemplar_docs[:2],  # 대표 문장 2건
         "keywords": " > ".join(top_words[:6]),
+    }
+
+
+def generate_dynamic_topic_insights(top_words: List[str], topic_idx: int) -> Dict[str, str]:
+    """하위 호환성 유지용 래퍼 함수"""
+    res = generate_structured_topic_insights(top_words, topic_idx, 0.0, [])
+    return {
+        "title": res["title"],
+        "issue": res["issue"],
+        "suggestion": res["suggestion"],
+        "keywords": res["keywords"],
     }
 
 
@@ -168,15 +213,60 @@ def find_optimal_k(
     return best_k
 
 
+def plot_topic_prevalence_pie(insights_dict: Dict[int, Dict[str, Any]]) -> plt.Figure:
+    """토픽별 코퍼스 점유율(%)을 한눈에 비교하는 프리미엄 도넛 차트를 생성합니다."""
+    font_prop = get_font_properties()
+    fig, ax = plt.subplots(figsize=(6.5, 4.5), dpi=140)
+
+    labels = []
+    sizes = []
+    palette = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DC2626", "#0891B2", "#4F46E5"]
+
+    for idx, data in insights_dict.items():
+        title_short = data["title"][:14] + ("..." if len(data["title"]) > 14 else "")
+        labels.append(f"T#{idx} {title_short}")
+        sizes.append(data.get("prevalence", 100.0 / len(insights_dict)))
+
+    colors = [palette[i % len(palette)] for i in range(len(sizes))]
+
+    wedges, texts, autotexts = ax.pie(
+        sizes,
+        labels=labels,
+        autopct="%1.1f%%",
+        startangle=140,
+        colors=colors,
+        pctdistance=0.75,
+        wedgeprops=dict(width=0.45, edgecolor="white", linewidth=2),
+    )
+
+    for text in texts:
+        text.set_fontproperties(font_prop)
+        text.set_fontsize(9.5)
+        text.set_color("#334155")
+    for autotext in autotexts:
+        autotext.set_fontproperties(font_prop)
+        autotext.set_fontsize(9.5)
+        autotext.set_color("white")
+        autotext.set_weight("bold")
+
+    ax.set_title("토픽별 코퍼스 점유율 분포 (Topic Prevalence)", fontproperties=font_prop, fontsize=12, weight="bold", pad=15)
+    fig.tight_layout()
+    return fig
+
+
 def run_optimal_lda(
     doc_tokens: List[List[str]],
+    raw_corpus: Optional[List[str]] = None,
     num_topics: Optional[int] = None,
     top_words_count: int = 8,
     random_state: int = 42,
-) -> Tuple[pd.DataFrame, Dict[int, Dict[str, Any]], plt.Figure, str]:
+) -> Tuple[pd.DataFrame, Dict[int, Dict[str, Any]], plt.Figure, plt.Figure, str]:
     """
-    최적 토픽 수(k)로 LDA를 수행하고, 업로드된 데이터에 맞춤형으로 100% 동적 생성된
-    토픽 명칭 및 심층 인사이트를 포함한 데이터와 시각화 차트를 반환합니다.
+    최적 토픽 수(k)로 LDA를 수행하고, 
+    1) 실제 대표 원문 문맥 발췌 (Exemplar Grounding)
+    2) 토픽별 코퍼스 점유율(%) 산출
+    3) 3차원 실무 인사이트(현황-병목-액션) 합성
+    4) 단어 가중치 바 차트 및 점유율 도넛 차트를 생성하여 반환합니다.
     """
     font_prop = get_font_properties()
 
@@ -184,19 +274,29 @@ def run_optimal_lda(
         num_topics = find_optimal_k(doc_tokens, min_k=2, max_k=6, random_state=random_state)
 
     corpus = [" ".join(tokens) for tokens in doc_tokens if tokens]
+    
+    # 원문 코퍼스가 주어지지 않았을 경우 토큰 기반 텍스트 대체
+    if not raw_corpus or len(raw_corpus) != len(corpus):
+        source_texts = corpus
+    else:
+        source_texts = raw_corpus
+
     if not corpus or not _SKLEARN_AVAILABLE:
-        empty_df = pd.DataFrame(columns=["토픽 번호", "토픽 명칭", "핵심 쟁점 요약", "시사점 및 제언", "핵심 키워드"])
-        fig, ax = plt.subplots(figsize=(7, 3))
+        empty_df = pd.DataFrame(columns=["토픽 번호", "토픽 명칭", "점유율(%)", "핵심 쟁점 요약", "시사점 및 제언", "핵심 키워드"])
+        fig_empty, ax = plt.subplots(figsize=(7, 3))
         ax.text(0.5, 0.5, "분석 데이터가 부족하거나 scikit-learn 설치가 필요합니다.", ha="center", va="center", fontproperties=font_prop)
         ax.axis("off")
-        return empty_df, {}, fig, "분석 데이터가 부족합니다."
+        return empty_df, {}, fig_empty, fig_empty, "분석 데이터가 부족합니다."
 
     vectorizer = CountVectorizer(tokenizer=lambda x: x.split(), token_pattern=None, min_df=1)
     dtm = vectorizer.fit_transform(corpus)
     feature_names = vectorizer.get_feature_names_out()
 
     lda = LatentDirichletAllocation(n_components=num_topics, random_state=random_state, max_iter=30)
-    lda.fit(dtm)
+    doc_topic_dist = lda.fit_transform(dtm)
+
+    # 1. 토픽별 코퍼스 점유율(Prevalence) 산출
+    topic_prevalence = doc_topic_dist.mean(axis=0) * 100
 
     rows = []
     insights_dict = {}
@@ -207,21 +307,40 @@ def run_optimal_lda(
         weights = topic_weights[top_indices]
         norm_weights = weights / weights.sum()
 
-        # [핵심] 업로드 데이터 기반 100% 동적 명칭 및 인사이트 생성
-        insight = generate_dynamic_topic_insights(top_words, t_idx + 1)
+        # 2. 해당 토픽 확률이 가장 높은 대표 원문 문장(Exemplar Documents) 2건 발췌
+        top_doc_indices = doc_topic_dist[:, t_idx].argsort()[::-1]
+        exemplar_docs = []
+        for d_idx in top_doc_indices:
+            if d_idx < len(source_texts):
+                cand = source_texts[d_idx].strip()
+                if len(cand) >= 12 and cand not in exemplar_docs:
+                    exemplar_docs.append(cand)
+                if len(exemplar_docs) >= 2:
+                    break
+
+        # 3. [토픽-인사이트 합성 하네스] 3차원 실무 인사이트 매트릭스 도출
+        cur_prev = float(topic_prevalence[t_idx])
+        insight = generate_structured_topic_insights(top_words, t_idx + 1, cur_prev, exemplar_docs)
 
         rows.append({
             "토픽 번호": f"Topic #{t_idx + 1}",
             "토픽 명칭": insight["title"],
-            "핵심 쟁점 요약": insight["issue"],
-            "시사점 및 제언": insight["suggestion"],
+            "점유율(%)": f"{cur_prev:.1f}%",
+            "현황 및 배경 맥락": insight["context"],
+            "핵심 병목 및 리스크": insight["risk"],
+            "실무 실행 권고": insight["action"],
             "핵심 키워드": insight["keywords"],
         })
 
         insights_dict[t_idx + 1] = {
             "title": insight["title"],
-            "issue": insight["issue"],
-            "suggestion": insight["suggestion"],
+            "prevalence": cur_prev,
+            "context": insight["context"],
+            "issue": insight["context"],
+            "risk": insight["risk"],
+            "suggestion": insight["action"],
+            "action": insight["action"],
+            "exemplars": exemplar_docs,
             "keywords": insight["keywords"],
             "words": top_words,
             "weights": norm_weights,
@@ -229,12 +348,12 @@ def run_optimal_lda(
 
     topic_df = pd.DataFrame(rows)
 
-    # 단일 최적 토픽 전용 고해상도 수평 바 차트 생성
+    # 4. 단일 최적 토픽 전용 고해상도 수평 바 차트 생성
     palette = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DC2626", "#0891B2"]
     cols_n = min(2, num_topics)
     rows_n = (num_topics + cols_n - 1) // cols_n
 
-    fig, axes = plt.subplots(rows_n, cols_n, figsize=(7.5 * cols_n, 4.0 * rows_n), dpi=140, squeeze=False)
+    fig_bars, axes = plt.subplots(rows_n, cols_n, figsize=(7.5 * cols_n, 4.0 * rows_n), dpi=140, squeeze=False)
 
     for i in range(num_topics):
         ax = axes[i // cols_n, i % cols_n]
@@ -245,7 +364,7 @@ def run_optimal_lda(
         color = palette[i % len(palette)]
 
         bars = ax.barh(words, weights, color=color, alpha=0.88, height=0.62)
-        ax.set_title(f"Topic #{t_id}: {t_data['title'][:24]}", fontproperties=font_prop, fontsize=11, weight="bold")
+        ax.set_title(f"Topic #{t_id} ({t_data['prevalence']:.1f}%): {t_data['title'][:20]}", fontproperties=font_prop, fontsize=11, weight="bold")
         ax.set_xlabel("단어 확률 분포", fontproperties=font_prop, fontsize=9)
         for label in ax.get_yticklabels():
             label.set_fontproperties(font_prop)
@@ -263,15 +382,19 @@ def run_optimal_lda(
     for r in range(num_topics, rows_n * cols_n):
         axes[r // cols_n, r % cols_n].axis("off")
 
-    fig.suptitle(f"최적 LDA 토픽 모델링 결과 (총 {num_topics}대 핵심 담론 구조)", fontproperties=font_prop, fontsize=14, weight="bold", y=1.008)
-    fig.tight_layout()
+    fig_bars.suptitle(f"최적 LDA 토픽별 핵심 단어 가중치 분포 (총 {num_topics}대 핵심 담론)", fontproperties=font_prop, fontsize=14, weight="bold", y=1.008)
+    fig_bars.tight_layout()
 
-    # 전체 데이터 종합 총평(Executive Summary) 동적 합성
-    titles_summary = ", ".join([f"<b>'{insights_dict[idx]['title']}'</b>" for idx in insights_dict])
+    # 5. 토픽 점유율 도넛 차트 생성
+    fig_pie = plot_topic_prevalence_pie(insights_dict)
+
+    # 6. 전체 데이터 종합 총평(Executive Summary) 동적 합성
+    most_prevalent = max(insights_dict.items(), key=lambda x: x[1]["prevalence"])
     summary_text = (
         f"업로드된 원문 데이터를 정밀 토픽 모델링한 결과, 전체 담론은 통계적 응집도가 가장 우수한 "
-        f"**총 {num_topics}개의 독립적 담론 영역**({titles_summary})으로 유기적으로 수렴되었습니다. "
-        f"각 토픽은 원문에 내재된 주요 개념과 실무적 과제를 대변하며, 세부 영역 간의 상호작용을 통합적으로 고려한 의사결정이 요구됩니다."
+        f"**총 {num_topics}개의 핵심 담론 영역**으로 체계화되었습니다. "
+        f"가장 지배적인 최우선 담론은 **'{most_prevalent[1]['title']}'(점유율 {most_prevalent[1]['prevalence']:.1f}%)**이며, "
+        f"각 토픽 아래에 발췌된 실제 원문 문맥과 병목 리스크 요인을 교차 분석하여 전략적 의사결정을 내릴 수 있습니다."
     )
 
-    return topic_df, insights_dict, fig, summary_text
+    return topic_df, insights_dict, fig_bars, fig_pie, summary_text
