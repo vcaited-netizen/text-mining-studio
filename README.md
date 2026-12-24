@@ -1,4 +1,14 @@
-# 🔬 Text Mining Studio (한국어 비정형 텍스트 분석 플랫폼)
+---
+title: 글맥 인사이트 (Glmaek Insight)
+emoji: 🔬
+colorFrom: indigo
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+# 🔬 글맥 인사이트 (Text Mining Studio)
 
 [![Python Version](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.35%2B-FF4B4B.svg)](https://streamlit.io/)
