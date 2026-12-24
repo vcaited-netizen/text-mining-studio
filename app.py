@@ -422,6 +422,8 @@ if "analysis_started" not in st.session_state:
     st.session_state.analysis_started = False
 if "last_file_key" not in st.session_state:
     st.session_state.last_file_key = None
+if "last_param_signature" not in st.session_state:
+    st.session_state.last_param_signature = None
 
 # ==========================================
 # 3. 2-Column Studio 레이아웃 (좌측 메인 캔버스 + 우측 데이터·전처리 컨트롤)
