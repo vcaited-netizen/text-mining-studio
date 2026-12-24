@@ -169,6 +169,33 @@ def plot_topic_prevalence_pie(insights_dict: Dict[int, Dict[str, Any]]) -> plt.F
     return fig
 
 
+def _extract_topic_cooccurrence_pairs(
+    top_words: List[str],
+    doc_tokens: List[List[str]],
+    top_n: int = 4,
+) -> str:
+    """
+    해당 토픽의 상위 핵심 키워드들 간 실제 문서 내 동시출현 빈도를 집계하여
+    객관적인 주요 동시출현 단어쌍 문자열을 반환합니다.
+    """
+    from collections import Counter
+    from itertools import combinations
+
+    pair_counter = Counter()
+    for tokens in doc_tokens:
+        token_set = set(tokens)
+        present = [w for w in top_words if w in token_set]
+        if len(present) >= 2:
+            for w1, w2 in combinations(present, 2):
+                pair_counter[(w1, w2)] += 1
+
+    if not pair_counter:
+        return "동시출현 단어쌍 없음"
+
+    top_pairs = pair_counter.most_common(top_n)
+    return ", ".join([f"{w1}↔{w2} ({cnt}회)" for (w1, w2), cnt in top_pairs])
+
+
 def run_optimal_lda(
     doc_tokens: List[List[str]],
     raw_corpus: Optional[List[str]] = None,
@@ -177,11 +204,9 @@ def run_optimal_lda(
     random_state: int = 42,
 ) -> Tuple[pd.DataFrame, Dict[int, Dict[str, Any]], plt.Figure, plt.Figure, str]:
     """
-    최적 토픽 수(k)로 LDA를 수행하고, 
-    1) 실제 대표 원문 문맥 발췌 (Exemplar Grounding)
-    2) 토픽별 코퍼스 점유율(%) 산출
-    3) 3차원 실무 인사이트(현황-병목-액션) 합성
-    4) 단어 가중치 바 차트 및 점유율 도넛 차트를 생성하여 반환합니다.
+    최적 토픽 수(k)로 LDA를 수행하고,
+    고정 템플릿 컨설팅 문구 없이 데이터에 근거한 객관적 정보(자동 라벨, 점유율,
+    가중치 포함 키워드, 대표 원문 상위 3건, 동시출현 단어쌍)를 반환합니다.
     """
     font_prop = get_font_properties()
 
@@ -189,7 +214,7 @@ def run_optimal_lda(
         num_topics = find_optimal_k(doc_tokens, min_k=2, max_k=6, random_state=random_state)
 
     corpus = [" ".join(tokens) for tokens in doc_tokens if tokens]
-    
+
     # 원문 코퍼스가 주어지지 않았을 경우 토큰 기반 텍스트 대체
     if not raw_corpus or len(raw_corpus) != len(corpus):
         source_texts = corpus
@@ -197,7 +222,14 @@ def run_optimal_lda(
         source_texts = raw_corpus
 
     if not corpus or not _SKLEARN_AVAILABLE:
-        empty_df = pd.DataFrame(columns=["토픽 번호", "토픽 명칭", "점유율(%)", "핵심 쟁점 요약", "시사점 및 제언", "핵심 키워드"])
+        empty_df = pd.DataFrame(columns=[
+            "토픽 번호",
+            "자동 추출 라벨(상위 핵심어 조합)",
+            "점유율(%)",
+            "핵심 키워드(가중치 포함)",
+            "해당 토픽 대표 문서(원문 상위 3건)",
+            "주요 동시출현 단어쌍",
+        ])
         fig_empty, ax = plt.subplots(figsize=(7, 3))
         ax.text(0.5, 0.5, "분석 데이터가 부족하거나 scikit-learn 설치가 필요합니다.", ha="center", va="center", fontproperties=font_prop)
         ax.axis("off")
@@ -220,43 +252,47 @@ def run_optimal_lda(
         top_indices = topic_weights.argsort()[-top_words_count:][::-1]
         top_words = [feature_names[i] for i in top_indices]
         weights = topic_weights[top_indices]
-        norm_weights = weights / weights.sum()
+        norm_weights = weights / weights.sum() if weights.sum() > 0 else weights
 
-        # 2. 해당 토픽 확률이 가장 높은 대표 원문 문장(Exemplar Documents) 2건 발췌
+        # 자동 추출 라벨 (상위 핵심어 3개 조합)
+        auto_label = " · ".join(top_words[:3]) if top_words else f"Topic {t_idx + 1}"
+
+        # 가중치 포함 핵심 키워드
+        weighted_kw_str = ", ".join([f"{w} ({wt:.3f})" for w, wt in zip(top_words, norm_weights)])
+
+        # 2. 해당 토픽 확률이 가장 높은 대표 원문 문장(Exemplar Documents) 상위 3건 발췌
         top_doc_indices = doc_topic_dist[:, t_idx].argsort()[::-1]
         exemplar_docs = []
         for d_idx in top_doc_indices:
             if d_idx < len(source_texts):
                 cand = source_texts[d_idx].strip()
-                if len(cand) >= 12 and cand not in exemplar_docs:
+                if len(cand) >= 5 and cand not in exemplar_docs:
                     exemplar_docs.append(cand)
-                if len(exemplar_docs) >= 2:
+                if len(exemplar_docs) >= 3:
                     break
 
-        # 3. [토픽-인사이트 합성 하네스] 3차원 실무 인사이트 매트릭스 도출
+        exemplars_joined = "\n".join([f"{i+1}) {doc}" for i, doc in enumerate(exemplar_docs)]) if exemplar_docs else "대표 문서 없음"
+
+        # 3. 해당 토픽 상위 키워드 간 실제 문서 내 동시출현 단어쌍 산출
+        cooccur_str = _extract_topic_cooccurrence_pairs(top_words, doc_tokens, top_n=4)
+
         cur_prev = float(topic_prevalence[t_idx])
-        insight = generate_structured_topic_insights(top_words, t_idx + 1, cur_prev, exemplar_docs)
 
         rows.append({
             "토픽 번호": f"Topic #{t_idx + 1}",
-            "토픽 명칭": insight["title"],
+            "자동 추출 라벨(상위 핵심어 조합)": auto_label,
             "점유율(%)": f"{cur_prev:.1f}%",
-            "현황 및 배경 맥락": insight["context"],
-            "핵심 병목 및 리스크": insight["risk"],
-            "실무 실행 권고": insight["action"],
-            "핵심 키워드": insight["keywords"],
+            "핵심 키워드(가중치 포함)": weighted_kw_str,
+            "해당 토픽 대표 문서(원문 상위 3건)": exemplars_joined,
+            "주요 동시출현 단어쌍": cooccur_str,
         })
 
         insights_dict[t_idx + 1] = {
-            "title": insight["title"],
+            "title": auto_label,
             "prevalence": cur_prev,
-            "context": insight["context"],
-            "issue": insight["context"],
-            "risk": insight["risk"],
-            "suggestion": insight["action"],
-            "action": insight["action"],
             "exemplars": exemplar_docs,
-            "keywords": insight["keywords"],
+            "keywords": weighted_kw_str,
+            "cooccurrence": cooccur_str,
             "words": top_words,
             "weights": norm_weights,
         }
@@ -303,12 +339,12 @@ def run_optimal_lda(
     # 5. 토픽 점유율 도넛 차트 생성
     fig_pie = plot_topic_prevalence_pie(insights_dict)
 
-    # 6. [HUMANIZE-KOREAN] 전체 데이터 종합 총평(Executive Summary) 동적 합성
+    # 6. 데이터 기반 객관적 토픽 모델링 요약 (고정 템플릿 문구 배제)
     most_prevalent = max(insights_dict.items(), key=lambda x: x[1]["prevalence"])
-    summary_text = humanize_executive_summary(
-        num_topics=num_topics,
-        most_prevalent_title=most_prevalent[1]["title"],
-        most_prevalent_ratio=most_prevalent[1]["prevalence"],
+    summary_text = (
+        f"총 {len(doc_tokens):,}개 문서에서 통계적으로 <b>{num_topics}개의 핵심 토픽</b>이 추출되었습니다. "
+        f"가장 높은 비중을 차지하는 주제는 <b>Topic #{most_prevalent[0]} ({most_prevalent[1]['title']})</b>이며 "
+        f"전체 코퍼스의 <b>{most_prevalent[1]['prevalence']:.1f}%</b>를 점유하고 있습니다."
     )
 
     return topic_df, insights_dict, fig_bars, fig_pie, summary_text

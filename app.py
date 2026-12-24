@@ -1040,15 +1040,15 @@ with tab3:
             unsafe_allow_html=True,
         )
 
-        # 2. 토픽별 심층 인사이트 카드 (실제 원문 문맥 매핑)
-        st.subheader(f"💡 총 {len(res_lda['insights_dict'])}대 핵심 토픽별 실무 심층 인사이트")
+        # 2. 토픽별 데이터 근거 기반 카드 (실제 원문 상위 3건 및 동시출현 단어쌍)
+        st.subheader(f"🏷️ 총 {len(res_lda['insights_dict'])}대 추출 토픽별 객관적 구조 분석")
 
         for t_idx, t_data in res_lda["insights_dict"].items():
             prev_val = t_data.get("prevalence", 0.0)
             exemplar_list = t_data.get("exemplars", [])
+            cooccur_str = t_data.get("cooccurrence", "")
 
             with st.container(border=True):
-                # 1. 헤더: 토픽 번호, 제목, 점유율 배지
                 col_h1, col_h2 = st.columns([3.5, 1.2])
                 with col_h1:
                     st.markdown(f"### 🏷️ Topic #{t_idx}: {t_data['title']}")
@@ -1064,18 +1064,14 @@ with tab3:
                         unsafe_allow_html=True,
                     )
 
-                st.markdown(f"<span style='color:#64748B; font-size:0.88rem;'>🔑 <b>핵심 키워드 흐름</b>: {t_data['keywords']}</span>", unsafe_allow_html=True)
+                st.markdown(f"<span style='color:#334155; font-size:0.9rem;'>🔑 <b>핵심 키워드(가중치)</b>: {t_data['keywords']}</span>", unsafe_allow_html=True)
+                if cooccur_str:
+                    st.markdown(f"<span style='color:#4F46E5; font-size:0.88rem;'>🔗 <b>주요 동시출현 단어쌍</b>: {cooccur_str}</span>", unsafe_allow_html=True)
                 st.write("")
 
-                # 2. 실제 대표 원문 문맥 발췌 (Exemplar Grounding)
                 if exemplar_list:
-                    quotes_text = "\n\n".join([f"> 💬 *\"{ex}\"*" for ex in exemplar_list])
-                    st.info(f"**[실제 대표 원문 문맥 발췌 Top 2]**\n\n{quotes_text}")
-
-                # 3. 3차원 실무 인사이트 매트릭스
-                st.markdown(f"📌 **현황 및 배경 맥락**: {t_data.get('context', t_data['issue'])}")
-                st.markdown(f"⚠️ **핵심 병목 및 리스크 요인**: :orange[{t_data.get('risk', '실행 과정의 체계화 필요')}]")
-                st.markdown(f"💡 **실무 및 정책 실행 권고**: :blue[{t_data.get('action', t_data['suggestion'])}]")
+                    quotes_text = "\n\n".join([f"> 💬 **{i+1}.** *\"{ex}\"*" for i, ex in enumerate(exemplar_list)])
+                    st.info(f"**[해당 토픽 대표 문서 (원문 상위 {len(exemplar_list)}건)]**\n\n{quotes_text}")
 
         st.markdown("---")
         # 3. 시각화: 단어 가중치 바 차트 & 점유율 도넛 차트
