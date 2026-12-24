@@ -64,83 +64,237 @@ st.set_page_config(
 font_name = setup_korean_font()
 font_prop = get_font_properties()
 
-# UI 스타일 CSS
+# UI 스타일 CSS (모던 인텔리전스 스튜디오 디자인 시스템 - 100% 오프라인 로컬 폰트 스택)
 st.markdown(
-    """
-    <style>
-    .studio-header {
-        font-size: 2.1rem;
-        font-weight: 800;
-        color: #0F172A;
-        margin-bottom: 0.1rem;
-    }
-    .studio-caption {
-        font-size: 0.95rem;
-        color: #475569;
-        margin-bottom: 1.2rem;
-    }
-    .summary-box {
-        background-color: #EFF6FF;
-        border-left: 4px solid #2563EB;
-        border-radius: 6px;
-        padding: 14px 18px;
-        margin-bottom: 16px;
-        font-size: 0.95rem;
-        color: #1E3A8A;
-        line-height: 1.6;
-    }
-    .insight-card {
-        background-color: #FFFFFF;
-        border: 1px solid #E2E8F0;
-        border-radius: 8px;
-        padding: 16px 20px;
-        margin-bottom: 14px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-    }
-    .insight-title {
-        font-size: 1.1rem;
-        font-weight: 700;
-        color: #1E40AF;
-        margin-bottom: 6px;
-    }
-    .insight-badge {
-        display: inline-block;
-        padding: 2px 8px;
-        background-color: #DBEAFE;
-        color: #1D4ED8;
-        border-radius: 12px;
-        font-size: 0.8rem;
-        font-weight: 600;
-        margin-right: 8px;
-    }
-    .insight-section {
-        margin-top: 8px;
-        font-size: 0.92rem;
-        line-height: 1.55;
-        color: #334155;
-    }
-    .warning-box {
-        background-color: #FFFBEB;
-        border-left: 4px solid #F59E0B;
-        padding: 10px 14px;
-        border-radius: 4px;
-        margin-bottom: 12px;
-        color: #92400E;
-    }
-    .export-box {
-        background-color: #F0FDF4;
-        border: 1px solid #86EFAC;
-        border-radius: 8px;
-        padding: 16px;
-        margin-bottom: 16px;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
+"""
+<style>
+html, body, [class*="css"] {
+    font-family: 'Pretendard', 'SUIT', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+}
+.stApp {
+    background-color: #F8FAFC;
+}
+.block-container {
+    padding-top: 1.4rem !important;
+    padding-bottom: 3rem !important;
+    max-width: 1280px;
+}
+/* 힙한 히어로 배너 */
+.hero-banner {
+    background: linear-gradient(135deg, #0F172A 0%, #1E1B4B 55%, #312E81 100%);
+    border-radius: 18px;
+    padding: 26px 32px;
+    margin-bottom: 22px;
+    color: #FFFFFF;
+    box-shadow: 0 12px 30px -10px rgba(30, 27, 75, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    position: relative;
+    overflow: hidden;
+}
+.hero-top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+.hero-badge-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    color: #6EE7B7;
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+}
+.hero-title {
+    font-size: 2.05rem;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    margin: 0;
+    color: #FFFFFF;
+    line-height: 1.25;
+}
+.hero-subtitle {
+    font-size: 0.96rem;
+    color: #CBD5E1;
+    margin-top: 6px;
+    margin-bottom: 14px;
+    line-height: 1.5;
+}
+.hero-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.hero-pill {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #E2E8F0;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 8px;
+}
+/* 세그먼트 캡슐형 탭 바 */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 8px;
+    background-color: #EEF2F6;
+    padding: 6px;
+    border-radius: 14px;
+    border: 1px solid #E2E8F0;
+}
+.stTabs [data-baseweb="tab"] {
+    height: 42px;
+    border-radius: 10px;
+    padding: 0 16px;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: #475569;
+    background-color: transparent;
+    border: none !important;
+    transition: all 0.2s ease;
+}
+.stTabs [data-baseweb="tab"]:hover {
+    color: #0F172A;
+    background-color: rgba(255, 255, 255, 0.65);
+}
+.stTabs [aria-selected="true"] {
+    background: linear-gradient(135deg, #4F46E5 0%, #2563EB 100%) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+}
+.stTabs [data-baseweb="tab-highlight"] {
+    display: none !important;
+}
+/* 메트릭 KPI 카드 */
+div[data-testid="stMetric"] {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    padding: 14px 18px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+div[data-testid="stMetric"]:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+}
+/* Primary CTA 버튼 */
+button[kind="primary"] {
+    background: linear-gradient(135deg, #4F46E5 0%, #2563EB 100%) !important;
+    border: none !important;
+    border-radius: 10px !important;
+    font-weight: 700 !important;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3) !important;
+    transition: all 0.2s ease !important;
+}
+button[kind="primary"]:hover {
+    box-shadow: 0 6px 20px rgba(79, 70, 229, 0.45) !important;
+    transform: translateY(-1px);
+}
+button[kind="secondary"] {
+    border-radius: 10px !important;
+    border: 1px solid #CBD5E1 !important;
+    font-weight: 600 !important;
+}
+/* 사이드바 톤 정돈 */
+section[data-testid="stSidebar"] {
+    background-color: #FFFFFF;
+    border-right: 1px solid #E2E8F0;
+}
+/* 온보딩 / 기능 카드 */
+.glass-card {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 16px;
+    padding: 20px 22px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+    height: 100%;
+}
+.step-num {
+    display: inline-block;
+    background: #EEF2FF;
+    color: #4F46E5;
+    font-weight: 800;
+    font-size: 0.78rem;
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+}
+.card-head {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #0F172A;
+    margin-bottom: 6px;
+}
+.card-desc {
+    font-size: 0.88rem;
+    color: #475569;
+    line-height: 1.55;
+}
+.ready-card {
+    background: linear-gradient(135deg, #FFFFFF 0%, #F0F9FF 100%);
+    border: 1.5px solid #BAE6FD;
+    border-radius: 16px;
+    padding: 24px 28px;
+    margin-bottom: 16px;
+    box-shadow: 0 6px 20px rgba(2, 132, 199, 0.08);
+}
+.summary-box {
+    background: linear-gradient(135deg, #EFF6FF 0%, #F5F3FF 100%);
+    border-left: 4px solid #4F46E5;
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    font-size: 0.94rem;
+    color: #1E293B;
+    line-height: 1.65;
+}
+.warning-box {
+    background-color: #FFFBEB;
+    border-left: 4px solid #F59E0B;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    color: #92400E;
+}
+.export-box {
+    background: linear-gradient(135deg, #F0FDF4 0%, #ECFDF5 100%);
+    border: 1px solid #86EFAC;
+    border-radius: 14px;
+    padding: 18px 22px;
+    margin-bottom: 18px;
+}
+</style>
+""",
+unsafe_allow_html=True,
 )
 
-st.markdown('<div class="studio-header">🔬 글맥 인사이트</div>', unsafe_allow_html=True)
-st.markdown('<div class="studio-caption">한국어 텍스트 마이닝 · 형태소 분석 · 연어 · 토픽 모델링 · 의미 연결망 분석 플랫폼</div>', unsafe_allow_html=True)
+st.markdown(
+"""
+<div class="hero-banner">
+<div class="hero-top-row">
+<span class="hero-title">🔬 글맥 인사이트</span>
+<span class="hero-badge-live">● AI 오토파일럿 · 로컬 오프라인 보안</span>
+</div>
+<div class="hero-subtitle">문맥의 결을 읽고 숨은 맥락을 캐내는 차세대 한국어 텍스트 마이닝 & 전략 인사이트 스튜디오</div>
+<div class="hero-pills">
+<span class="hero-pill">✨ 스마트 노이즈 필터링</span>
+<span class="hero-pill">📊 빈도 · TF-IDF · TOP 100</span>
+<span class="hero-pill">🔗 N-gram 연어 탐색</span>
+<span class="hero-pill">🧠 최적 LDA 토픽 모델링</span>
+<span class="hero-pill">🕸️ 의미 연결망 · 군집 전략</span>
+</div>
+</div>
+""",
+unsafe_allow_html=True,
+)
 
 # 2. 세션 상태 관리
 if "sample_selected" not in st.session_state:
@@ -260,7 +414,56 @@ stopwords_set = {w.strip() for w in stopwords_text.replace("\n", ",").split(",")
 # 4. 데이터 로드 및 분석 실행 제어
 # ==========================================
 if current_file is None:
-    st.info("👈 좌측 사이드바에서 데이터 파일을 업로드하거나, **[샘플 A]** / **[샘플 B]** 버튼을 눌러 데이터를 불러오세요.")
+    st.markdown("#### 👋 환영합니다! 3단계로 텍스트 속 핵심 맥락을 발견하세요")
+    w_col1, w_col2, w_col3 = st.columns(3)
+    with w_col1:
+        st.markdown(
+"""
+<div class="glass-card">
+<div class="step-num">STEP 01</div>
+<div class="card-head">📂 데이터 불러오기</div>
+<div class="card-desc">좌측 사이드바에서 <b>.txt, .csv, .xlsx</b> 파일을 업로드하거나, 아래 체험 버튼으로 샘플 데이터를 바로 불러오세요.</div>
+</div>
+""",
+unsafe_allow_html=True,
+        )
+    with w_col2:
+        st.markdown(
+"""
+<div class="glass-card">
+<div class="step-num">STEP 02</div>
+<div class="card-head">⚙️ 스마트 정제 & 분석</div>
+<div class="card-desc">URL·날짜·불용어 노이즈 제거 옵션을 확인한 뒤, <b>🔍 분석</b> 단추를 눌러 형태소 분석을 시작합니다.</div>
+</div>
+""",
+unsafe_allow_html=True,
+        )
+    with w_col3:
+        st.markdown(
+"""
+<div class="glass-card">
+<div class="step-num">STEP 03</div>
+<div class="card-head">📑 인사이트 & 원클릭 리포트</div>
+<div class="card-desc">고대비 워드클라우드, TOP 100 랭킹, 토픽·군집 전략 인사이트와 <b>전체 이미지 포함 엑셀</b>을 다운로드하세요.</div>
+</div>
+""",
+unsafe_allow_html=True,
+        )
+
+    st.write("")
+    st.markdown("#### ⚡ 원클릭 빠른 체험 (샘플 데이터 바로 열기)")
+    q_col1, q_col2, q_col3 = st.columns([1.2, 1.2, 2.0])
+    with q_col1:
+        if st.button("📄 샘플 A (원문 텍스트) 불러오기", use_container_width=True, type="primary", key="btn_hero_sample_a"):
+            st.session_state.sample_selected = "sample_raw_text.txt"
+            st.rerun()
+    with q_col2:
+        if st.button("📊 샘플 B (키워드 빈도표) 불러오기", use_container_width=True, key="btn_hero_sample_b"):
+            st.session_state.sample_selected = "sample_keyword_table.csv"
+            st.rerun()
+    with q_col3:
+        st.caption("👈 또는 좌측 사이드바 **Upload** 영역에 분석할 문서를 드래그 앤 드롭하세요.")
+
     st.stop()
 
 try:
@@ -291,9 +494,23 @@ if st.sidebar.button("🔍 분석", type="primary", use_container_width=True, ke
     st.session_state.network_results = None
 
 if not st.session_state.analysis_started:
-    st.success(f"📂 파일이 준비되었습니다: **{current_filename}**")
-    st.info("좌측 사이드바에서 전처리 파라미터를 확인한 뒤, 아래 **🔍 분석** 단추(또는 사이드바 하단의 **🔍 분석** 단추)를 눌러 텍스트 마이닝 분석을 시작하세요.")
-    if st.button("🔍 분석", type="primary", key="btn_main_analyze"):
+    type_label = "유형 A (원문 텍스트 · Kiwi 형태소 분석)" if active_type == "type_a" else "유형 B (키워드 빈도표)"
+    noise_status = "ON (구조적 잡음 + 85% 배경어 차단)" if (clean_noise_toggle and filter_max_df) else "사용자 맞춤"
+    st.markdown(
+f"""
+<div class="ready-card">
+<div class="step-num" style="background:#DBEAFE; color:#1D4ED8;">READY TO ANALYZE</div>
+<div class="card-head" style="font-size:1.25rem;">📂 {current_filename}</div>
+<div class="card-desc" style="margin-top:6px;">
+• <b>감지된 데이터 유형</b>: {type_label}<br>
+• <b>설정된 필터 조건</b>: 최소 빈도 {min_k}회 이상 · 최소 글자 {min_length}자 · 노이즈 필터링 {noise_status}<br>
+좌측 사이드바에서 세부 파라미터를 조정한 뒤 아래 <b>🔍 분석 시작하기</b> 버튼을 눌러주세요.
+</div>
+</div>
+""",
+unsafe_allow_html=True,
+    )
+    if st.button("🔍 분석 시작하기", type="primary", key="btn_main_analyze"):
         st.session_state.analysis_started = True
         st.rerun()
     st.stop()
@@ -330,15 +547,32 @@ except Exception as e:
     st.error(f"데이터 전처리 중 오류가 발생했습니다: {e}")
     st.stop()
 
+# 상단 코퍼스 요약 KPI 대시보드 바
+top1_word = str(freq_df.iloc[0]["키워드"]) if not freq_df.empty else "-"
+top1_cnt = int(freq_df.iloc[0]["빈도수"]) if not freq_df.empty else 0
+total_freq_sum = int(freq_df["빈도수"].sum()) if not freq_df.empty else 0
+
+kpi_c1, kpi_c2, kpi_c3, kpi_c4 = st.columns(4)
+with kpi_c1:
+    st.metric("분석 문서 · 단위 수", f"{len(doc_tokens):,}건", current_filename[:22])
+with kpi_c2:
+    st.metric("정제된 고유 키워드", f"{len(freq_df):,}개", f"최소 빈도 {min_k}회 이상")
+with kpi_c3:
+    st.metric("총 유효 출현 빈도", f"{total_freq_sum:,}회", "노이즈 필터링 완료")
+with kpi_c4:
+    st.metric("최상위 핵심 키워드", top1_word, f"{top1_cnt:,}회 출현")
+
+st.write("")
+
 # ==========================================
 # 5. 메인 탭 인터페이스
 # ==========================================
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "📊 Tab 1: 단어 빈도 & TF-IDF",
-    "🔗 Tab 2: N-gram 연어 분석 (2·3·4-gram)",
-    "🧠 Tab 3: 최적 LDA 토픽 분석 & 실무 인사이트",
-    "🕸️ Tab 4: 의미 연결망 & 군집 분석 (인사이트 리포트)",
-    "📑 Tab 5: 서식화 엑셀 리포트 & ZIP 다운로드",
+    "📊 빈도 · TF-IDF",
+    "🔗 연어 (2·3·4-gram)",
+    "🧠 토픽 · 인사이트",
+    "🕸️ 의미 연결망 · 군집",
+    "📑 리포트 · 내보내기",
 ])
 
 # ------------------------------------------
