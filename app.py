@@ -647,7 +647,25 @@ try:
     selected_col = None
     if isinstance(raw_content, pd.DataFrame) and active_type == "type_a":
         if len(raw_content.columns) > 1:
-            selected_col = st.sidebar.selectbox("분석 대상 텍스트 컬럼", raw_content.columns, index=0)
+            # 숫자/연도/번호 컬럼을 피해 가장 긴 실제 텍스트 컬럼(제목/본문/초록)을 기본 선택
+            cols_list = list(raw_content.columns)
+            text_hints = ["제목", "논문명", "국문", "초록", "본문", "내용", "원문", "텍스트", "title", "abstract", "content", "body", "text"]
+            default_col_idx = None
+            for idx_c, col_name in enumerate(cols_list):
+                if any(h in str(col_name).lower() for h in text_hints):
+                    default_col_idx = idx_c
+                    break
+            if default_col_idx is None:
+                best_len = -1.0
+                best_idx = 0
+                for idx_c, col_name in enumerate(cols_list):
+                    if pd.api.types.is_string_dtype(raw_content[col_name]) or raw_content[col_name].dtype == "object":
+                        avg_l = raw_content[col_name].dropna().astype(str).str.len().mean()
+                        if pd.notna(avg_l) and avg_l > best_len:
+                            best_len = float(avg_l)
+                            best_idx = idx_c
+                default_col_idx = best_idx
+            selected_col = st.sidebar.selectbox("분석 대상 텍스트 컬럼", cols_list, index=default_col_idx)
 
 except Exception as e:
     st.error(f"데이터 파일을 읽는 중 오류가 발생했습니다: {e}")
