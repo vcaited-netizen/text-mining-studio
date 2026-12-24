@@ -9,7 +9,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # 리눅스 한글 폰트(나눔고딕) 및 기본 빌드 도구 설치
 RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-nanum \
-    fonts-nanum-coding \
     build-essential \
     && rm -rf /var/lib/apt/lists/* \
     && fc-cache -fv
