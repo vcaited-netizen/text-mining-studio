@@ -59,6 +59,9 @@ from modules.excel_exporter import (
     export_full_text_mining_report,
     create_charts_zip,
 )
+from modules.docx_exporter import (
+    export_full_docx_report,
+)
 
 
 def _fig_to_png_bytes(fig: plt.Figure, dpi: int = 150) -> bytes:
@@ -1400,44 +1403,70 @@ with tab6:
         """
         <div class="export-box">
             <b>💼 분석 종합 결과물 다운로드 안내</b><br>
-            • <b>다중 워크시트 서식화 엑셀 (.xlsx)</b>: <code>[단어빈도_TFIDF]</code>, <code>[연어분석_Ngram]</code>, <code>[토픽모델링_LDA]</code>, <code>[네트워크_중심성]</code>(및 시계열)의 정형 데이터와 <b>사이트에서 생성된 모든 시각화 이미지</b>가 각 시트 우측에 누락 없이 모두 삽입된 완성형 보고서<br>
+            • <b>다중 워크시트 서식화 엑셀 (.xlsx)</b>: 각 분석 시트의 정형 데이터와 <b>모든 시각화 이미지</b>가 누락 없이 삽입된 데이터 보고서<br>
+            • <b>한글(HWP) 호환 워드 보고서 (.docx)</b>: 표·차트가 A4 용지에 맞춰 수록되어 <b>한글(HWP)에서 그대로 열어 .hwp로 저장</b>할 수 있는 문서형 보고서<br>
             • <b>시각화 차트 일괄 패키지 (.zip)</b>: 생성된 전체 고해상도 PNG 이미지 일괄 압축
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    btn_col1, btn_col2 = st.columns(2)
+    btn_col1, btn_col2, btn_col3 = st.columns(3)
 
     with btn_col1:
-        st.markdown("#### 📊 1. 종합 서식화 엑셀 리포트")
-        if st.button("🚀 종합 서식화 엑셀 리포트 생성 (.xlsx)", use_container_width=True):
-            with st.spinner("다중 시트 서식화 및 생성된 모든 차트 이미지를 각 시트에 삽입 중입니다..."):
+        st.markdown("#### 📊 1. 종합 엑셀 (.xlsx)")
+        if st.button("🚀 엑셀 리포트 생성 (.xlsx)", use_container_width=True):
+            with st.spinner("다중 시트 서식화 및 모든 차트 이미지를 삽입 중입니다..."):
                 excel_bytes = export_full_text_mining_report(
                     st.session_state.report_data,
                     st.session_state.report_charts,
                     chart_cell="I3",
                     all_charts_dict=st.session_state.all_generated_charts,
                 )
-                st.success(f"✅ 서식화 엑셀 리포트 생성 완료! (총 {len(st.session_state.all_generated_charts)}종의 차트 이미지 모두 포함)")
+                st.success(f"✅ 엑셀 생성 완료! ({len(st.session_state.all_generated_charts)}종 차트 포함)")
                 st.download_button(
-                    label="📥 종합 엑셀 리포트 다운로드 (.xlsx)",
+                    label="📥 엑셀 다운로드 (.xlsx)",
                     data=excel_bytes.getvalue(),
-                    file_name=f"TextMining_Report_{current_filename}.xlsx",
+                    file_name=f"Glmaek_Report_{current_filename}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     use_container_width=True,
                 )
 
     with btn_col2:
-        st.markdown("#### 🖼️ 2. 시각화 차트 이미지 일괄 압축팩")
-        if st.button("📦 전체 차트 고화질 PNG 일괄 압축 (.zip)", use_container_width=True):
-            with st.spinner("생성된 모든 시각화 차트를 고해상도 PNG로 압축 패키징 중입니다..."):
-                zip_bytes = create_charts_zip(st.session_state.all_generated_charts, dpi=200)
-                st.success(f"✅ 총 {len(st.session_state.all_generated_charts)}종의 차트 이미지가 성공적으로 압축되었습니다!")
+        st.markdown("#### 📄 2. 한글(HWP) 호환 (.docx)")
+        if st.button("📝 워드 보고서 생성 (.docx)", use_container_width=True):
+            with st.spinner("한글(HWP) 호환 문서형 보고서(.docx)를 생성 중입니다..."):
+                docx_meta = {
+                    "filename": current_filename,
+                    "doc_count": len(doc_tokens),
+                    "vocab_count": len(freq_df),
+                    "total_freq": total_freq_sum,
+                    "prep_summary": f"최소빈도 {min_k}, 복합명사({compound_mode_label}), 불용어({stopword_preset}), 동의어({synonym_preset})",
+                }
+                docx_bytes = export_full_docx_report(
+                    st.session_state.report_data,
+                    all_charts_dict=st.session_state.all_generated_charts,
+                    meta_info=docx_meta,
+                )
+                st.success(f"✅ 워드 보고서 생성 완료! (한글 HWP에서 바로 열기 가능)")
                 st.download_button(
-                    label=f"📥 전체 차트 이미지 ZIP 다운로드 ({len(st.session_state.all_generated_charts)}개 차트)",
+                    label="📥 워드/HWP용 다운로드 (.docx)",
+                    data=docx_bytes.getvalue(),
+                    file_name=f"Glmaek_Report_{current_filename}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    use_container_width=True,
+                )
+
+    with btn_col3:
+        st.markdown("#### 🖼️ 3. 차트 이미지 (.zip)")
+        if st.button("📦 전체 차트 PNG 압축 (.zip)", use_container_width=True):
+            with st.spinner("생성된 모든 시각화 차트를 PNG로 압축 패키징 중입니다..."):
+                zip_bytes = create_charts_zip(st.session_state.all_generated_charts, dpi=200)
+                st.success(f"✅ 총 {len(st.session_state.all_generated_charts)}종 압축 완료!")
+                st.download_button(
+                    label=f"📥 차트 ZIP 다운로드 ({len(st.session_state.all_generated_charts)}개)",
                     data=zip_bytes.getvalue(),
-                    file_name=f"TextMining_Charts_{current_filename}.zip",
+                    file_name=f"Glmaek_Charts_{current_filename}.zip",
                     mime="application/zip",
                     use_container_width=True,
                 )
