@@ -337,12 +337,13 @@ class KoreanNLPPreprocessor:
         core_terms: Optional[Set[str]] = None,
         normalize_spacing: bool = True,
         override_stopwords: bool = False,
+        strip_structural_noise: bool = True,
     ) -> Dict[str, Any]:
         """
         텍스트에서 한국어 조사·어미를 제거하고 명사 키워드 및 물리적 인접 N-gram을 추출합니다.
         복합명사 분리 모드(semantic / combine / split)와 띄어쓰기 정규화를 지원합니다.
         """
-        cleaned = clean_text(text)
+        cleaned = clean_text(text, strip_structural_noise=strip_structural_noise)
         if override_stopwords:
             all_stopwords = set(custom_stopwords or set())
         else:
@@ -848,6 +849,7 @@ def process_raw_text(
                 compound_mode="combine",
                 normalize_spacing=False,
                 override_stopwords=override_stopwords,
+                strip_structural_noise=strip_structural_noise,
             )
             temp_tokens.extend(r["tokens"])
             raw_scan_counter.update(r["tokens"])
@@ -880,6 +882,7 @@ def process_raw_text(
             core_terms=active_core_terms,
             normalize_spacing=normalize_spacing,
             override_stopwords=override_stopwords,
+            strip_structural_noise=strip_structural_noise,
         )
         removed_stopwords_total.update(res.get("removed_stopwords", {}))
         applied_synonyms_total.update(res.get("applied_synonyms", {}))

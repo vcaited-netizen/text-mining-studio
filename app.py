@@ -1064,7 +1064,7 @@ with tab2:
         with c2:
             st.dataframe(ngram_data_dict[2], use_container_width=True, height=380, hide_index=True)
             if not ngram_data_dict[2].empty:
-                csv_2 = ngram_data_dict[2].to_csv(index=False, encoding="utf-8-sig")
+                csv_2 = ngram_data_dict[2].to_csv(index=False).encode("utf-8-sig")
                 st.download_button("📥 2-gram 결과 다운로드 (CSV)", csv_2, f"ngram_2_{current_filename}.csv", "text/csv", key="btn_ng_2")
 
     with ng_tab3:
@@ -1074,7 +1074,7 @@ with tab2:
         with c2:
             st.dataframe(ngram_data_dict[3], use_container_width=True, height=380, hide_index=True)
             if not ngram_data_dict[3].empty:
-                csv_3 = ngram_data_dict[3].to_csv(index=False, encoding="utf-8-sig")
+                csv_3 = ngram_data_dict[3].to_csv(index=False).encode("utf-8-sig")
                 st.download_button("📥 3-gram 결과 다운로드 (CSV)", csv_3, f"ngram_3_{current_filename}.csv", "text/csv", key="btn_ng_3")
 
     with ng_tab4:
@@ -1084,13 +1084,13 @@ with tab2:
         with c2:
             st.dataframe(ngram_data_dict[4], use_container_width=True, height=380, hide_index=True)
             if not ngram_data_dict[4].empty:
-                csv_4 = ngram_data_dict[4].to_csv(index=False, encoding="utf-8-sig")
+                csv_4 = ngram_data_dict[4].to_csv(index=False).encode("utf-8-sig")
                 st.download_button("📥 4-gram 결과 다운로드 (CSV)", csv_4, f"ngram_4_{current_filename}.csv", "text/csv", key="btn_ng_4")
 
     with ng_tab_all:
         st.dataframe(combined_ngram_df, use_container_width=True, height=450, hide_index=True)
         if not combined_ngram_df.empty:
-            csv_all = combined_ngram_df.to_csv(index=False, encoding="utf-8-sig")
+            csv_all = combined_ngram_df.to_csv(index=False).encode("utf-8-sig")
             st.download_button("📥 2·3·4-gram 전체 통합 결과 다운로드 (CSV)", csv_all, f"ngram_all_{current_filename}.csv", "text/csv", key="btn_ng_all")
 
 # ------------------------------------------

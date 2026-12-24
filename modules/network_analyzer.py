@@ -124,10 +124,12 @@ def build_top50_cooccurrence_graph(
     edge_rows = []
     for (w1, w2), weight in pair_counter.items():
         if weight >= min_cooccurrence:
-            G.add_edge(w1, w2, weight=weight)
+            G.add_edge(w1, w2, weight=weight, distance=(1.0 / float(weight)))
             edge_rows.append({"단어1": w1, "단어2": w2, "동출현빈도": weight})
 
-    edge_df = pd.DataFrame(edge_rows).sort_values(by="동출현빈도", ascending=False).reset_index(drop=True)
+    edge_df = pd.DataFrame(edge_rows, columns=["단어1", "단어2", "동출현빈도"])
+    if not edge_df.empty:
+        edge_df = edge_df.sort_values(by="동출현빈도", ascending=False).reset_index(drop=True)
     return G, edge_df
 
 
@@ -137,8 +139,14 @@ def compute_centralities(G: nx.Graph) -> pd.DataFrame:
         cols = ["순위", "키워드", "연결중심성", "매개중심성", "근접중심성", "연결노드수"]
         return pd.DataFrame(columns=cols)
 
+    # 동출현 빈도(weight)가 높을수록 거리가 가깝도록 distance = 1 / weight 보장
+    for u, v, d in G.edges(data=True):
+        if "distance" not in d:
+            w = float(d.get("weight", 1.0))
+            d["distance"] = (1.0 / w) if w > 0 else 1.0
+
     deg_c = nx.degree_centrality(G)
-    bet_c = nx.betweenness_centrality(G, weight="weight")
+    bet_c = nx.betweenness_centrality(G, weight="distance") if len(G.edges) > 0 else {n: 0.0 for n in G.nodes()}
     clo_c = nx.closeness_centrality(G)
 
     rows = []
@@ -265,7 +273,7 @@ def plot_cnm_subgraphs_grid(
 
     # 군집별 중심성 점수 계산 (허브 및 브릿지 판정용)
     deg_centralities = nx.degree_centrality(G) if len(G.nodes) > 0 else {}
-    bet_centralities = nx.betweenness_centrality(G, weight="weight") if len(G.nodes) > 0 else {}
+    bet_centralities = nx.betweenness_centrality(G, weight="distance") if len(G.nodes) > 0 and len(G.edges) > 0 else {}
 
     comm_deg_means = [np.mean([deg_centralities.get(w, 0.0) for w in comm]) for comm in valid_comms]
     comm_bet_means = [np.mean([bet_centralities.get(w, 0.0) for w in comm]) for comm in valid_comms]
@@ -602,7 +610,7 @@ def build_interactive_network_plotly(
                 node_comm[n] = idx + 1
 
     deg_cent = nx.degree_centrality(G)
-    bet_cent = nx.betweenness_centrality(G, weight="weight") if len(G.edges) > 0 else {n: 0.0 for n in G.nodes}
+    bet_cent = nx.betweenness_centrality(G, weight="distance") if len(G.edges) > 0 else {n: 0.0 for n in G.nodes}
 
     # 1. 엣지 트레이스
     edge_x, edge_y = [], []
