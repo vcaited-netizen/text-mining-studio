@@ -1019,7 +1019,7 @@ def filter_and_rank_keywords(
             "비율(%)": round(ratio, 2),
         })
 
-    df = pd.DataFrame(rows)
+    df = pd.DataFrame(rows, columns=["순위", "키워드", "빈도수", "비율(%)"])
     metadata = {
         "total_tokens": total_tokens_all,
         "unique_words": len(counter),

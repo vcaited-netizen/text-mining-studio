@@ -932,24 +932,27 @@ unsafe_allow_html=True,
 
     st.markdown("---")
     st.subheader("🖼️ 빈도 기반 vs TF-IDF 가중치 기반 워드클라우드 비교")
-    wc_col1, wc_col2 = st.columns(2)
+    if freq_df.empty:
+        st.warning("⚠️ 현재 조건(분석 대상 텍스트 컬럼 또는 최소 빈도수 k)에서 추출된 키워드가 없습니다. 좌측 사이드바에서 **'분석 대상 텍스트 컬럼'**을 확인하거나 **'최소 빈도수(k)'**를 1로 낮춰보세요.")
+    else:
+        wc_col1, wc_col2 = st.columns(2)
 
-    freq_weights = dict(zip(freq_df["키워드"], freq_df["빈도수"]))
-    fig_wc_freq, fig_wc_tfidf = generate_dual_wordclouds(freq_weights, adjusted_weights, top_n=60)
+        freq_weights = dict(zip(freq_df["키워드"], freq_df["빈도수"]))
+        fig_wc_freq, fig_wc_tfidf = generate_dual_wordclouds(freq_weights, adjusted_weights, top_n=60)
 
-    png_wc_freq = _fig_to_png_bytes(fig_wc_freq, dpi=160)
-    png_wc_tfidf = _fig_to_png_bytes(fig_wc_tfidf, dpi=160)
-    st.session_state.all_generated_charts["01_워드클라우드_단순빈도"] = png_wc_freq
-    st.session_state.all_generated_charts["02_워드클라우드_보정TFIDF"] = png_wc_tfidf
-    st.session_state.report_charts["단어빈도_TFIDF"] = png_wc_tfidf
+        png_wc_freq = _fig_to_png_bytes(fig_wc_freq, dpi=160)
+        png_wc_tfidf = _fig_to_png_bytes(fig_wc_tfidf, dpi=160)
+        st.session_state.all_generated_charts["01_워드클라우드_단순빈도"] = png_wc_freq
+        st.session_state.all_generated_charts["02_워드클라우드_보정TFIDF"] = png_wc_tfidf
+        st.session_state.report_charts["단어빈도_TFIDF"] = png_wc_tfidf
 
-    with wc_col1:
-        st.markdown("##### ① 출현 빈도(Frequency) 기반")
-        st.image(png_wc_freq, use_container_width=True)
+        with wc_col1:
+            st.markdown("##### ① 출현 빈도(Frequency) 기반")
+            st.image(png_wc_freq, use_container_width=True)
 
-    with wc_col2:
-        st.markdown("##### ② TF-IDF 가중치 기반 (도메인 보정 반영)")
-        st.image(png_wc_tfidf, use_container_width=True)
+        with wc_col2:
+            st.markdown("##### ② TF-IDF 가중치 기반 (도메인 보정 반영)")
+            st.image(png_wc_tfidf, use_container_width=True)
 
     st.markdown("---")
     st.subheader("📈 상위 키워드 출현 빈도수 순위")
