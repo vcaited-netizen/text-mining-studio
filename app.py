@@ -39,7 +39,6 @@ from modules.freq_tfidf import (
 )
 from modules.ngram_analyzer import (
     extract_word_ngrams,
-    extract_char_sliding_ngrams,
     plot_top_ngrams,
 )
 from modules.lda_analyzer import (
@@ -56,7 +55,7 @@ from modules.excel_exporter import (
 
 # 1. 페이지 레이아웃 및 폰트 설정
 st.set_page_config(
-    page_title="Text Mining Studio - 한국어 텍스트 분석 플랫폼",
+    page_title="글맥 인사이트 - 한국어 텍스트 분석 플랫폼",
     page_icon="🔬",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -140,7 +139,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown('<div class="studio-header">🔬 Text Mining Studio</div>', unsafe_allow_html=True)
+st.markdown('<div class="studio-header">🔬 글맥 인사이트</div>', unsafe_allow_html=True)
 st.markdown('<div class="studio-caption">한국어 텍스트 마이닝 · 형태소 분석 · 연어 · 토픽 모델링 · 의미 연결망 분석 플랫폼</div>', unsafe_allow_html=True)
 
 # 2. 세션 상태 관리
@@ -169,6 +168,12 @@ if "network_results" not in st.session_state:
 if "approved_synonym_map" not in st.session_state:
     st.session_state.approved_synonym_map = {}
 
+# 분석 실행 여부 상태 관리
+if "analysis_started" not in st.session_state:
+    st.session_state.analysis_started = False
+if "last_file_key" not in st.session_state:
+    st.session_state.last_file_key = None
+
 # ==========================================
 # 3. 사이드바: 데이터 업로드 및 전처리 설정
 # ==========================================
@@ -195,12 +200,27 @@ if uploaded_file is not None:
     current_file = uploaded_file
     current_filename = uploaded_file.name
     st.session_state.sample_selected = None
+    file_key = f"upload_{uploaded_file.name}_{uploaded_file.size}"
 elif st.session_state.sample_selected:
     sample_path = Path(__file__).parent / "sample_data" / st.session_state.sample_selected
     if sample_path.exists():
         current_file = str(sample_path)
         current_filename = st.session_state.sample_selected
         st.sidebar.info(f"💡 샘플 로드됨: `{current_filename}`")
+        file_key = f"sample_{current_filename}"
+    else:
+        file_key = None
+else:
+    file_key = None
+
+# 새 파일이 업로드되거나 샘플이 바뀌면 분석 대기 상태로 초기화
+if file_key != st.session_state.last_file_key:
+    st.session_state.last_file_key = file_key
+    st.session_state.analysis_started = False
+    st.session_state.lda_optimal_res = None
+    st.session_state.lda_optimal_k = None
+    st.session_state.network_results = None
+    st.session_state.approved_synonym_map = {}
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("⚙️ 전처리 파라미터")
@@ -234,10 +254,10 @@ stopwords_text = st.sidebar.text_area(
 stopwords_set = {w.strip() for w in stopwords_text.replace("\n", ",").split(",") if w.strip()}
 
 # ==========================================
-# 4. 데이터 로드 및 전처리 실행
+# 4. 데이터 로드 및 분석 실행 제어
 # ==========================================
 if current_file is None:
-    st.info("👈 좌측 사이드바에서 데이터 파일을 업로드하거나, **[샘플 A]** / **[샘플 B]** 버튼을 눌러 분석을 시작하세요.")
+    st.info("👈 좌측 사이드바에서 데이터 파일을 업로드하거나, **[샘플 A]** / **[샘플 B]** 버튼을 눌러 데이터를 불러오세요.")
     st.stop()
 
 try:
@@ -256,6 +276,26 @@ try:
         if len(raw_content.columns) > 1:
             selected_col = st.sidebar.selectbox("분석 대상 텍스트 컬럼", raw_content.columns, index=0)
 
+except Exception as e:
+    st.error(f"데이터 파일을 읽는 중 오류가 발생했습니다: {e}")
+    st.stop()
+
+st.sidebar.markdown("---")
+if st.sidebar.button("🔍 분석", type="primary", use_container_width=True, key="btn_sidebar_analyze"):
+    st.session_state.analysis_started = True
+    st.session_state.lda_optimal_res = None
+    st.session_state.lda_optimal_k = None
+    st.session_state.network_results = None
+
+if not st.session_state.analysis_started:
+    st.success(f"📂 파일이 준비되었습니다: **{current_filename}**")
+    st.info("좌측 사이드바에서 전처리 파라미터를 확인한 뒤, 아래 **🔍 분석** 단추(또는 사이드바 하단의 **🔍 분석** 단추)를 눌러 텍스트 마이닝 분석을 시작하세요.")
+    if st.button("🔍 분석", type="primary", key="btn_main_analyze"):
+        st.session_state.analysis_started = True
+        st.rerun()
+    st.stop()
+
+try:
     with st.spinner("형태소 분석 및 텍스트 마이닝을 처리하고 있습니다..."):
         if active_type == "type_a":
             if not _KIWI_AVAILABLE:
@@ -507,37 +547,19 @@ with tab1:
 # ------------------------------------------
 with tab2:
     st.subheader("🔗 연어(Collocation) 및 연속 어휘 분석 (2-gram · 3-gram · 4-gram 자동 산출)")
-    st.markdown("문맥 내 인접 어휘 결합(Word N-gram)과 복합어 음절 결합(Character N-gram)을 **2, 3, 4-gram 크기별로 자동 산출**하여 한눈에 비교합니다.")
+    st.markdown("문맥 내 인접 어휘 결합(Word N-gram)을 **2, 3, 4-gram 크기별로 자동 산출**하여 한눈에 비교합니다.")
 
-    ng_col_top1, ng_col_top2 = st.columns([1.2, 1.0])
-    with ng_col_top1:
-        ngram_mode = st.radio(
-            "분석 방식 선택",
-            options=["단어 단위 (Word N-gram)", "음절 단위 슬라이딩 윈도우 (Character N-gram)"],
-            horizontal=True,
-        )
-    with ng_col_top2:
-        ngram_min_freq = st.slider("연어 최소 출현 빈도수", min_value=1, max_value=10, value=2)
-
-    raw_lines = []
-    if ngram_mode != "단어 단위 (Word N-gram)":
-        if isinstance(raw_content, str):
-            raw_lines = raw_content.splitlines()
-        elif isinstance(raw_content, pd.DataFrame):
-            raw_lines = raw_content[selected_col].dropna().astype(str).tolist() if selected_col else raw_content.astype(str).values.flatten().tolist()
+    ngram_min_freq = st.slider("연어 최소 출현 빈도수", min_value=1, max_value=10, value=2)
 
     ngram_data_dict = {}
     ngram_charts_dict = {}
 
     color_map = {2: "#10B981", 3: "#3B82F6", 4: "#8B5CF6"}
-    label_prefix = "단어" if ngram_mode == "단어 단위 (Word N-gram)" else "음절"
-    col_name = "N-gram (연어)" if ngram_mode == "단어 단위 (Word N-gram)" else "음절 N-gram"
+    label_prefix = "단어"
+    col_name = "N-gram (연어)"
 
     for n_val in [2, 3, 4]:
-        if ngram_mode == "단어 단위 (Word N-gram)":
-            df_n = extract_word_ngrams(doc_tokens, n=n_val, min_freq=ngram_min_freq)
-        else:
-            df_n = extract_char_sliding_ngrams(raw_lines, n=n_val, min_freq=ngram_min_freq)
+        df_n = extract_word_ngrams(doc_tokens, n=n_val, min_freq=ngram_min_freq)
 
         ngram_data_dict[n_val] = df_n
         fig_n = plot_top_ngrams(
