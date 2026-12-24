@@ -81,34 +81,70 @@ EMPTY_ABSTRACT_NOUNS: Set[str] = {
     "token", "tokens", "word", "words", "term", "terms", "text", "sample", "중심", "토큰", "단어", "어휘"
 }
 
+# 5. 학술·논문용 형식어 불용어 (논문 제목/초록에서 주제어를 가리는 공통 형식어)
+ACADEMIC_PAPER_STOPWORDS: Set[str] = {
+    "분석", "연구", "탐색", "영향", "사례", "방안", "중심", "고찰", "실태",
+    "효과", "인식", "비교", "현황", "과정", "특성", "모형", "개발", "적용",
+    "검증", "변화", "관계", "요인", "수준", "필요성", "시사점", "방향", "과제",
+    "대상", "활용", "도입", "경험", "의미", "가능성", "맥락", "관점", "구조", "요구"
+}
+
 # 숫자 및 계량 단위 결합 잡음 정규식 (예: 10개, 1위, 2024년, 50% 등)
 NUMERIC_UNIT_PATTERN = re.compile(
     r'^(\d+|[일이삼사오육칠팔구십백천만억조]+)'
     r'(개|건|명|원|차|위|월|일|년|시|분|초|층|회|배|점|%|퍼센트|억|조|천|만|kg|km|m|cm|g|ha|평|대|동|호|곳|종|건수|단계|가지|항목|부|페이지|등)$'
 )
 
-# 다분야 통용 도메인 동의어, 축약어 및 유의어 사전 (교육, 기술, 비즈니스, 행정 등)
-EXPANDED_DOMAIN_DICTIONARY: Dict[str, Tuple[str, List[str], str]] = {
-    "학교생활기록부": ("학교생활기록부", ["생기부", "학생부", "생활기록부"], "교육 공식 법정 서식 명칭 통일"),
-    "고교학점제": ("고교학점제", ["고교 학점제", "학점제"], "고교 교육과정 핵심 정책 용어 수렴"),
-    "대학입시": ("대학입시", ["대입", "대학입학", "입시", "수시", "정시"], "대학 진학 관련 동의어 통합"),
-    "대학수학능력시험": ("대학수학능력시험", ["수능", "수학능력시험"], "국가 대입 시험 공용어 통일"),
-    "인공지능": ("인공지능", ["AI", "머신러닝", "에이아이", "딥러닝"], "인공지능 기술 표준 용어 수렴"),
-    "소프트웨어": ("소프트웨어", ["SW", "프로그램"], "소프트웨어 표준 명칭 통일"),
-    "정보통신기술": ("정보통신기술", ["ICT", "IT", "정보기술"], "정보통신기술 공용 약어 통일"),
-    "연구개발": ("연구개발", ["R&D", "R & D"], "연구개발 약어 표준화"),
-    "빅데이터": ("빅데이터", ["빅 데이터", "데이터베이스", "DB"], "데이터 기술 표기 통일"),
-    "온라인": ("온라인", ["비대면", "원격"], "원격/비대면 환경 동의어 통합"),
-    "오프라인": ("오프라인", ["대면", "현장"], "현장/대면 환경 동의어 통합"),
-    "교원": ("교원", ["교사", "선생님", "교직원"], "교원 직군 동의어 통합"),
-    "학생": ("학생", ["학습자", "수강생", "청소년"], "학습자 대상 동의어 통합"),
-    "중고등": ("중고등", ["중·고등", "중-고등", "중고"], "가운뎃점 및 기호 표기 변형 정규화"),
-    "초중고": ("초중고", ["초·중·고", "초-중-고", "초중고교"], "기호 표기 변형 정규화"),
-    "스마트폰": ("스마트폰", ["스마트기기", "모바일", "휴대폰"], "모바일 기기 동의어 통합"),
-    "고객": ("고객", ["소비자", "이용자", "사용자"], "서비스 대상 동의어 통합"),
+# 도메인별 선택형 동의어 프리셋 (기본값은 '없음'이며 사용자가 직접 선택 및 규칙별 ON/OFF 가능)
+SYNONYM_PRESETS: Dict[str, List[Dict[str, Any]]] = {
+    "없음 (원문 유지)": [],
+    "교육·학술": [
+        {"사용": True, "원래단어": "생기부", "치환단어": "학교생활기록부", "설명": "교육 법정 서식 약어 통일"},
+        {"사용": True, "원래단어": "학생부", "치환단어": "학교생활기록부", "설명": "교육 법정 서식 약어 통일"},
+        {"사용": True, "원래단어": "생활기록부", "치환단어": "학교생활기록부", "설명": "교육 법정 서식 약어 통일"},
+        {"사용": True, "원래단어": "학점제", "치환단어": "고교학점제", "설명": "고교 교육과정 정책 용어 통일"},
+        {"사용": True, "원래단어": "수능", "치환단어": "대학수학능력시험", "설명": "국가 대입 시험 약어 통일"},
+        {"사용": True, "원래단어": "대입", "치환단어": "대학입시", "설명": "대학 진학 약어 통일"},
+        {"사용": False, "원래단어": "교사", "치환단어": "교원", "설명": "교원 직군 통합 (선택 활성화)"},
+        {"사용": False, "원래단어": "학습자", "치환단어": "학생", "설명": "학습자 대상 통합 (선택 활성화)"},
+    ],
+    "IT·비즈니스": [
+        {"사용": True, "원래단어": "AI", "치환단어": "인공지능", "설명": "인공지능 영문 약어 통일"},
+        {"사용": True, "원래단어": "에이아이", "치환단어": "인공지능", "설명": "외래어 발음 표기 통일"},
+        {"사용": True, "원래단어": "SW", "치환단어": "소프트웨어", "설명": "소프트웨어 약어 통일"},
+        {"사용": True, "원래단어": "ICT", "치환단어": "정보통신기술", "설명": "정보통신기술 약어 통일"},
+        {"사용": True, "원래단어": "R&D", "치환단어": "연구개발", "설명": "연구개발 약어 통일"},
+        {"사용": True, "원래단어": "DB", "치환단어": "데이터베이스", "설명": "데이터베이스 약어 통일"},
+    ],
 }
-# 하위 호환용 별칭
+
+# 하위 호환용 빈 사전 (더 이상 강제 자동 치환에 사용하지 않음)
+EXPANDED_DOMAIN_DICTIONARY: Dict[str, Tuple[str, List[str], str]] = {}
 COMMON_ACRONYM_MAP = EXPANDED_DOMAIN_DICTIONARY
+
+
+def build_synonym_map_from_rules(rules: Optional[List[Dict[str, Any]]]) -> Dict[str, str]:
+    """활성화(사용=True)된 규칙만 정확한 1:1 토큰 치환 맵으로 변환합니다."""
+    if not rules:
+        return {}
+    rep_map: Dict[str, str] = {}
+    for row in rules:
+        if not row.get("사용", True):
+            continue
+        src = str(row.get("원래단어", "")).strip()
+        dst = str(row.get("치환단어", "")).strip()
+        if src and dst and src != dst:
+            rep_map[src] = dst
+    return rep_map
+
+
+def get_stopword_preset(preset_name: str) -> Set[str]:
+    """선택된 불용어 프리셋 명칭에 해당하는 불용어 집합을 반환합니다."""
+    if preset_name == "학술·논문용 불용어":
+        return set(GRAMMAR_STOPWORDS) | set(PRONOUN_NUMBER_STOPWORDS) | set(EMPTY_ABSTRACT_NOUNS) | set(REPORT_CLICHE_STOPWORDS) | set(ACADEMIC_PAPER_STOPWORDS)
+    if preset_name == "기본 한국어 불용어":
+        return set(GRAMMAR_STOPWORDS) | set(PRONOUN_NUMBER_STOPWORDS) | set(EMPTY_ABSTRACT_NOUNS)
+    return set()
 
 
 # ==============================================================================
@@ -208,22 +244,16 @@ class KoreanNLPPreprocessor:
             raise ImportError("kiwipiepy 패키지가 설치되어 있지 않습니다.")
         self.kiwi = Kiwi()
         
-        # 3단계: 문법/의존명사 + 대명사/수사 + (선택적) 보고서 상투어 + 공허한 추상명사
+        # 기본 한국어 문법/의존명사 (세부 필터링은 process_raw_text / parse_keyword_table의 stopwords로 일괄 제어)
         combined_stops = set(GRAMMAR_STOPWORDS) | set(PRONOUN_NUMBER_STOPWORDS)
-        if include_cliche_filter:
-            combined_stops.update(REPORT_CLICHE_STOPWORDS)
         if include_empty_nouns:
             combined_stops.update(EMPTY_ABSTRACT_NOUNS)
-            
+        if include_cliche_filter:
+            combined_stops.update(REPORT_CLICHE_STOPWORDS)
+
         self.stopwords = combined_stops
         if stopwords:
             self.stopwords.update(stopwords)
-
-        # 공통 기술/산업 표준어 및 약어를 사전에 주입하여 과다 분절 방지
-        for w, (canon, variants, _) in EXPANDED_DOMAIN_DICTIONARY.items():
-            self.add_user_word(canon, "NNP", 10.0)
-            for v in variants:
-                self.add_user_word(v, "NNP", 10.0)
 
     def add_user_word(self, word: str, tag: str = "NNP", score: float = 10.0):
         """사용자 사전에 단어를 동적으로 등록합니다."""
@@ -231,6 +261,68 @@ class KoreanNLPPreprocessor:
             self.kiwi.add_user_word(word, tag, score)
         except Exception:
             pass
+
+    @staticmethod
+    def _segment_compound_group(
+        group_items: List[Dict[str, Any]],
+        core_terms: Set[str],
+        compound_mode: str = "semantic",
+    ) -> List[Dict[str, Any]]:
+        """
+        붙어있는 명사 형태소 그룹(Gap == 0)을 설정된 모드에 따라 의미 단위로 분리하거나 유지합니다.
+        - combine: 원형 복합명사 그대로 유지 (기존 0-Gap)
+        - split: Kiwi 형태소 단위 분리 (단, core_terms에 등록된 핵심 복합어는 온전히 보존)
+        - semantic: core_terms 기반 최장 일치 의미 단위 분리 + 6음절 이상 장문 복합어 분해
+        """
+        if not group_items:
+            return []
+        if len(group_items) == 1:
+            return group_items
+
+        full_form = "".join(it["form"] for it in group_items)
+        start_pos = group_items[0]["start"]
+        end_pos = group_items[-1]["start"] + group_items[-1]["len"]
+        main_tag = "NNP" if any(it["tag"] == "NNP" for it in group_items) else group_items[0]["tag"]
+
+        if compound_mode == "combine":
+            return [{"form": full_form, "tag": main_tag, "start": start_pos, "len": end_pos - start_pos}]
+
+        # 전체 단어가 핵심 복합어 사전에 있으면 1개 토큰으로 온전히 보존
+        if full_form in core_terms:
+            return [{"form": full_form, "tag": "NNP", "start": start_pos, "len": end_pos - start_pos}]
+
+        # core_terms 중 이 복합어 내부에 포함된 핵심어가 있는지 확인
+        has_embedded_core = any((len(ct) >= 2 and ct in full_form) for ct in core_terms)
+
+        # semantic 모드에서 짧은 일반 복합어(5음절 이하)이고 내부 핵심어 매칭이 없으면 원형 유지
+        if compound_mode == "semantic" and len(full_form) <= 5 and not has_embedded_core:
+            return [{"form": full_form, "tag": main_tag, "start": start_pos, "len": end_pos - start_pos}]
+
+        # 최장 일치(Longest-Match)로 핵심 복합어를 분리 보존하고 나머지는 형태소/의미 단위로 분할
+        result: List[Dict[str, Any]] = []
+        n = len(group_items)
+        i = 0
+        while i < n:
+            matched = False
+            for j in range(n, i + 1, -1):
+                sub_str = "".join(it["form"] for it in group_items[i:j])
+                if sub_str in core_terms:
+                    sub_start = group_items[i]["start"]
+                    sub_end = group_items[j - 1]["start"] + group_items[j - 1]["len"]
+                    result.append({
+                        "form": sub_str,
+                        "tag": "NNP",
+                        "start": sub_start,
+                        "len": sub_end - sub_start,
+                    })
+                    i = j
+                    matched = True
+                    break
+            if not matched:
+                # 1음절 단일 형태소가 연속으로 남는 경우 인접한 1음절과 결합 시도(단, core_terms가 아닌 경우)
+                result.append(group_items[i])
+                i += 1
+        return result
 
     def extract_keywords_and_ngrams(
         self,
@@ -241,20 +333,29 @@ class KoreanNLPPreprocessor:
         custom_stopwords: Optional[Set[str]] = None,
         replacement_map: Optional[Dict[str, str]] = None,
         combine_attached_compounds: bool = True,
+        compound_mode: str = "semantic",
+        core_terms: Optional[Set[str]] = None,
+        normalize_spacing: bool = True,
+        override_stopwords: bool = False,
     ) -> Dict[str, Any]:
         """
-        텍스트에서 명사 키워드 및 물리적 인접(Physical Adjacency) N-gram을 엄격히 추출합니다.
-        
-        [핵심 원칙]
-        1. 0-Gap 복합명사 결합: '고교학점제', '학교생활기록부'처럼 공백 없이 붙은 명사는 온전한 한 단어로 보존
-        2. 물리적 인접 N-gram: 문장부호나 개행을 건너뛰는 환각적 결합을 차단
+        텍스트에서 한국어 조사·어미를 제거하고 명사 키워드 및 물리적 인접 N-gram을 추출합니다.
+        복합명사 분리 모드(semantic / combine / split)와 띄어쓰기 정규화를 지원합니다.
         """
         cleaned = clean_text(text)
-        all_stopwords = set(self.stopwords)
-        if custom_stopwords:
-            all_stopwords.update(custom_stopwords)
+        if override_stopwords:
+            all_stopwords = set(custom_stopwords or set())
+        else:
+            all_stopwords = set(self.stopwords)
+            if custom_stopwords:
+                all_stopwords.update(custom_stopwords)
 
-        # 표면 기호 복합어 사전 자동 주입
+        active_core_terms = set(core_terms or set())
+
+        # 사용자 핵심 복합어 및 표면 기호 복합어를 Kiwi 사용자 사전에 등록하여 과다 분절 방지
+        for ct in active_core_terms:
+            if len(ct) >= 2:
+                self.add_user_word(ct, "NNP", 10.0)
         surface_compounds = find_surface_symbol_compounds(cleaned)
         for sc in surface_compounds:
             self.add_user_word(sc, "NNP", 10.0)
@@ -262,71 +363,59 @@ class KoreanNLPPreprocessor:
         tokens = self.kiwi.tokenize(cleaned)
         compound_tags = {"NNG", "NNP", "SL", "XSN"}
 
-        # 1. 복합명사 결합 (Gap == 0 검증)
-        processed_nouns = []
-        if combine_attached_compounds:
-            cur_forms = []
-            cur_start = -1
-            cur_end = -1
-            cur_tag = "NNG"
+        # 1. 붙어있는 명사 그룹핑 (Gap == 0) 후 compound_mode에 따라 분리/보존
+        effective_mode = compound_mode if combine_attached_compounds else "split"
+        processed_nouns: List[Dict[str, Any]] = []
+        cur_group: List[Dict[str, Any]] = []
+        cur_end = -1
 
-            for t in tokens:
-                if t.tag in compound_tags:
-                    if t.tag == "XSN" and t.form == "들":  # 복수 접미사 생략
-                        continue
-
-                    if not cur_forms:
-                        cur_forms.append(t.form)
-                        cur_start = t.start
-                        cur_end = t.start + t.len
-                        cur_tag = t.tag
-                    elif t.start == cur_end:  # Gap == 0! 완전히 붙여쓴 연속 명사
-                        cur_forms.append(t.form)
-                        cur_end = t.start + t.len
-                        if t.tag == "NNP":
-                            cur_tag = "NNP"
-                    else:
-                        combined = "".join(cur_forms)
-                        processed_nouns.append({
-                            "form": combined,
-                            "tag": cur_tag,
-                            "start": cur_start,
-                            "len": cur_end - cur_start,
-                        })
-                        cur_forms = [t.form]
-                        cur_start = t.start
-                        cur_end = t.start + t.len
-                        cur_tag = t.tag
+        for t in tokens:
+            if t.tag in compound_tags:
+                if t.tag == "XSN" and t.form == "들":  # 복수 접미사 '들' 제거
+                    continue
+                item = {"form": t.form, "tag": t.tag, "start": t.start, "len": t.len}
+                if not cur_group:
+                    cur_group = [item]
+                    cur_end = t.start + t.len
+                elif t.start == cur_end:
+                    cur_group.append(item)
+                    cur_end = t.start + t.len
                 else:
-                    if cur_forms:
-                        combined = "".join(cur_forms)
-                        processed_nouns.append({
-                            "form": combined,
-                            "tag": cur_tag,
-                            "start": cur_start,
-                            "len": cur_end - cur_start,
+                    processed_nouns.extend(self._segment_compound_group(cur_group, active_core_terms, effective_mode))
+                    cur_group = [item]
+                    cur_end = t.start + t.len
+            else:
+                if cur_group:
+                    processed_nouns.extend(self._segment_compound_group(cur_group, active_core_terms, effective_mode))
+                    cur_group = []
+
+        if cur_group:
+            processed_nouns.extend(self._segment_compound_group(cur_group, active_core_terms, effective_mode))
+
+        # 1-2. 띄어쓰기 변형 정규화 ('기초 학력' -> '기초학력' 수렴)
+        if normalize_spacing and active_core_terms and len(processed_nouns) >= 2:
+            merged_nouns: List[Dict[str, Any]] = []
+            idx = 0
+            while idx < len(processed_nouns):
+                if idx + 1 < len(processed_nouns):
+                    t1 = processed_nouns[idx]
+                    t2 = processed_nouns[idx + 1]
+                    gap = t2["start"] - (t1["start"] + t1["len"])
+                    joined = t1["form"] + t2["form"]
+                    if 0 <= gap <= 1 and joined in active_core_terms:
+                        merged_nouns.append({
+                            "form": joined,
+                            "tag": "NNP",
+                            "start": t1["start"],
+                            "len": (t2["start"] + t2["len"]) - t1["start"],
                         })
-                        cur_forms = []
+                        idx += 2
+                        continue
+                merged_nouns.append(processed_nouns[idx])
+                idx += 1
+            processed_nouns = merged_nouns
 
-            if cur_forms:
-                combined = "".join(cur_forms)
-                processed_nouns.append({
-                    "form": combined,
-                    "tag": cur_tag,
-                    "start": cur_start,
-                    "len": cur_end - cur_start,
-                })
-        else:
-            for t in tokens:
-                if t.tag in {"NNG", "NNP", "SL"}:
-                    processed_nouns.append({
-                        "form": t.form,
-                        "tag": t.tag,
-                        "start": t.start,
-                        "len": t.len,
-                    })
-
-        # 2. 치환 맵(동의어 수렴) 및 다단계 불용어/계량 단위 필터링
+        # 2. 정확한 토큰 완전 일치 치환 맵(동의어 수렴) 및 다단계 불용어/계량 단위 필터링
         valid_nouns = []
         for item in processed_nouns:
             form = item["form"]
@@ -450,12 +539,6 @@ def build_automatic_normalization_map(
                 canon = term1 if len(term1) >= len(term2) else term2
                 variant = term2 if canon == term1 else term1
                 auto_map[variant] = canon
-
-    # 3. 명백한 국가/산업 표준 공용 약어 자동 매핑
-    for canon, (std_name, variants, _) in EXPANDED_DOMAIN_DICTIONARY.items():
-        for v in variants:
-            if v in kw_set and v != std_name:
-                auto_map[v] = std_name
 
     return auto_map
 
@@ -680,17 +763,22 @@ def process_raw_text(
     min_length: int = 2,
     stopwords: Optional[Set[str]] = None,
     replacement_map: Optional[Dict[str, str]] = None,
-    auto_normalize: bool = True,
+    auto_normalize: bool = False,
     strip_structural_noise: bool = True,
     apply_df_filter: bool = True,
     max_df_ratio: float = 0.85,
+    compound_mode: str = "semantic",
+    core_terms: Optional[Set[str]] = None,
+    normalize_spacing: bool = True,
+    override_stopwords: bool = False,
 ) -> Tuple[Counter, List[List[str]]]:
     """
-    유형 A 데이터를 받아 4단계 스마트 노이즈 필터링 하네스 및
-    0-Gap 복합명사 보존, 백그라운드 무개입 자동 표기수렴을 적용한
+    유형 A 데이터를 받아 4단계 스마트 노이즈 필터링 하네스,
+    복합명사 의미 단위 분리 및 띄어쓰기 정규화, 정확한 토큰 기반 동의어 치환을 적용한
     (단어 빈도 카운터, 문서별 토큰 리스트)를 반환합니다.
-    - strip_structural_noise=True: URL, 이메일, 바이라인, 날짜/시간 정규식 1단계 원천 소거
-    - apply_df_filter=True: 전체 문서의 85% 이상에 나타나는 도메인 진부어(배경 잡음) 4단계 자동 컷
+    - replacement_map: 사용자가 선택한 동의어 규칙만 정확한 토큰 완전 일치로 적용 (기본값: 없음)
+    - compound_mode: 'semantic'(의미 단위 분리), 'combine'(원형 0-Gap 결합), 'split'(형태소 단위)
+    - normalize_spacing: '기초 학력' ↔ '기초학력' 띄어쓰기 변형 자동 정규화
     """
     prep = get_korean_preprocessor()
 
@@ -712,14 +800,29 @@ def process_raw_text(
         lines = [clean_structural_noise(l) for l in lines]
         lines = [l for l in lines if l and l.strip()]
 
-    # 1. 1차 어휘 수집
-    temp_tokens = []
-    for line in lines:
-        if line:
-            r = prep.extract_keywords_and_ngrams(line, min_word_len=min_length, custom_stopwords=stopwords)
-            temp_tokens.extend(r["tokens"])
+    # 1. 1차 어휘 수집 (코퍼스 내 2회 이상 등장하는 2~4음절 고빈도 복합명사 자동 발굴)
+    active_core_terms: Set[str] = {t.strip() for t in (core_terms or set()) if t and len(t.strip()) >= 2}
+    temp_tokens: List[str] = []
+    if compound_mode == "semantic" or normalize_spacing or auto_normalize:
+        raw_scan_counter = Counter()
+        for line in lines:
+            if line:
+                r = prep.extract_keywords_and_ngrams(
+                    line,
+                    min_word_len=min_length,
+                    custom_stopwords=stopwords,
+                    compound_mode="combine",
+                    normalize_spacing=False,
+                    override_stopwords=override_stopwords,
+                )
+                temp_tokens.extend(r["tokens"])
+                raw_scan_counter.update(r["tokens"])
+        # 코퍼스에서 2회 이상 등장한 2~4음절 단어를 핵심 의미 단위로 자동 등록
+        for tok, cnt in raw_scan_counter.items():
+            if cnt >= 2 and 2 <= len(tok) <= 4:
+                active_core_terms.add(tok)
 
-    # 2. 백그라운드 100% 무개입 자동 정규화 맵 병합 (기호 변형, 괄호 약어 등)
+    # 2. 정확한 토큰 치환 맵 구성 (auto_normalize는 명시적 요청 시에만 기호/괄호 변형 적용)
     final_rep_map = dict(replacement_map or {})
     if auto_normalize:
         auto_map = build_automatic_normalization_map(list(set(temp_tokens)), raw_text=full_text)
@@ -727,7 +830,7 @@ def process_raw_text(
             if k not in final_rep_map:
                 final_rep_map[k] = v
 
-    # 3. 최종 토큰화 및 수렴 집계
+    # 3. 최종 토큰화, 복합명사 분리, 불용어 일괄 제거 및 수렴 집계
     counter = Counter()
     doc_tokens: List[List[str]] = []
 
@@ -739,6 +842,10 @@ def process_raw_text(
             min_word_len=min_length,
             custom_stopwords=stopwords,
             replacement_map=final_rep_map,
+            compound_mode=compound_mode,
+            core_terms=active_core_terms,
+            normalize_spacing=normalize_spacing,
+            override_stopwords=override_stopwords,
         )
         line_tokens = res["tokens"]
         if line_tokens:
@@ -765,10 +872,13 @@ def parse_keyword_table(
     min_length: int = 1,
     stopwords: Optional[Set[str]] = None,
     pseudo_doc_chunk_size: int = 12,
+    replacement_map: Optional[Dict[str, str]] = None,
+    normalize_spacing: bool = True,
 ) -> Tuple[Counter, List[List[str]]]:
     """유형 B(키워드 빈도표) 데이터를 파싱하여 카운터와 가상 코퍼스 목록을 반환합니다."""
     cols = list(df.columns)
     stopwords = stopwords or set()
+    replacement_map = replacement_map or {}
 
     if not keyword_col:
         word_hints = ["키워드", "단어", "명사", "keyword", "word", "term"]
@@ -795,6 +905,11 @@ def parse_keyword_table(
 
     for _, row in df.iterrows():
         raw_word = str(row[keyword_col]).strip()
+        if normalize_spacing:
+            raw_word = re.sub(r'\s+', '', raw_word)
+        if raw_word in replacement_map:
+            raw_word = replacement_map[raw_word]
+
         try:
             freq = int(row[freq_col])
         except (ValueError, TypeError):

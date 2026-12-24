@@ -27,6 +27,9 @@ from modules.preprocessor import (
     detect_synonym_candidates,
     HITLWorkflowRunner,
     KoreanNLPPreprocessor,
+    SYNONYM_PRESETS,
+    build_synonym_map_from_rules,
+    get_stopword_preset,
     _KIWI_AVAILABLE,
 )
 from modules.freq_tfidf import (
@@ -318,9 +321,13 @@ if "lda_optimal_k" not in st.session_state:
 if "network_results" not in st.session_state:
     st.session_state.network_results = None
 
-# HITL 어휘 통합(치환) 세션 상태
+# HITL 어휘 통합(치환) 및 동의어 프리셋 세션 상태 (기본값: 사용 안 함)
 if "approved_synonym_map" not in st.session_state:
     st.session_state.approved_synonym_map = {}
+if "synonym_preset_selected" not in st.session_state:
+    st.session_state.synonym_preset_selected = "없음 (원문 유지)"
+if "synonym_rules" not in st.session_state:
+    st.session_state.synonym_rules = []
 
 # 분석 실행 여부 상태 관리
 if "analysis_started" not in st.session_state:
@@ -392,7 +399,7 @@ min_k = st.sidebar.slider("최소 빈도수 (k)", min_value=1, max_value=30, val
 exclude_top_1 = st.sidebar.checkbox("1위 최빈 키워드 제외", value=False, help="너무 포괄적인 대표 주제어(예: '교육')를 제외하고 세부 담론을 확인합니다.")
 min_length = st.sidebar.slider("최소 단어 길이", min_value=1, max_value=5, value=2)
 
-with st.sidebar.expander("🛡️ 스마트 노이즈 필터링 하네스", expanded=True):
+with st.sidebar.expander("🛡️ 스마트 노이즈 필터링 하네스", expanded=False):
     clean_noise_toggle = st.checkbox(
         "구조적 잡음 소거 (URL, 이메일, 날짜, 바이라인)",
         value=True,
@@ -404,11 +411,103 @@ with st.sidebar.expander("🛡️ 스마트 노이즈 필터링 하네스", expa
         help="전체 문서의 85% 이상에서 무차별 등장하여 도메인 변별력이 없는 공통 배경어를 차단합니다.",
     )
 
-stopwords_text = st.sidebar.text_area(
-    "불용어 목록 (제외 단어)",
-    value="경우, 때문, 관련, 도입, 활용, 대한, 통해",
-)
-stopwords_set = {w.strip() for w in stopwords_text.replace("\n", ",").split(",") if w.strip()}
+with st.sidebar.expander("🧩 복합명사 분리 & 띄어쓰기 정규화", expanded=True):
+    compound_mode_label = st.radio(
+        "복합명사 처리 방식",
+        options=["의미 단위 분리 (권장)", "원형 복합명사 유지", "형태소 최소 단위 분리"],
+        index=0,
+        help="예: '기초학력미달', '기초학력보장정책'에서 핵심어 '기초학력'을 분리 보존하여 빈도 분산을 방지합니다.",
+    )
+    compound_mode_map = {
+        "의미 단위 분리 (권장)": "semantic",
+        "원형 복합명사 유지": "combine",
+        "형태소 최소 단위 분리": "split",
+    }
+    compound_mode = compound_mode_map[compound_mode_label]
+
+    normalize_spacing = st.checkbox(
+        "띄어쓰기 변형 정규화 ('기초 학력' → '기초학력')",
+        value=True,
+        help="동일 의미의 띄어쓰기 변형을 하나로 통합합니다.",
+    )
+    core_terms_text = st.text_input(
+        "핵심 복합어 직접 지정 (쉼표 구분)",
+        value="",
+        placeholder="예: 기초학력, 고교학점제, 디지털전환",
+        help="긴 복합어 안에 포함되어 있을 때 반드시 온전한 한 단어로 분리·보존할 핵심어를 입력하세요.",
+    )
+    core_terms_set = {w.strip() for w in core_terms_text.replace("\n", ",").split(",") if w.strip()}
+
+with st.sidebar.expander("🔤 동의어 치환 사전 (기본: 사용 안 함)", expanded=False):
+    synonym_preset = st.selectbox(
+        "동의어 사전 프리셋",
+        options=["없음 (원문 유지)", "교육·학술", "IT·비즈니스", "사용자 직접 편집"],
+        index=0,
+        help="기본값은 원문 유지(치환 없음)입니다. 필요 시 프리셋을 선택하고 개별 규칙을 켜고 끌 수 있습니다.",
+    )
+    if synonym_preset != st.session_state.synonym_preset_selected:
+        st.session_state.synonym_preset_selected = synonym_preset
+        if synonym_preset == "사용자 직접 편집":
+            if not st.session_state.synonym_rules:
+                st.session_state.synonym_rules = [{"사용": True, "원래단어": "", "치환단어": "", "설명": "직접 입력"}]
+        else:
+            st.session_state.synonym_rules = [dict(r) for r in SYNONYM_PRESETS.get(synonym_preset, [])]
+
+    active_synonym_map = {}
+    if synonym_preset != "없음 (원문 유지)":
+        st.caption("체크박스로 치환 규칙을 켜거나 끌 수 있으며, **정확히 일치하는 토큰**만 치환됩니다.")
+        rules_df = pd.DataFrame(st.session_state.synonym_rules or [{"사용": True, "원래단어": "", "치환단어": "", "설명": ""}])
+        edited_rules_df = st.data_editor(
+            rules_df,
+            use_container_width=True,
+            num_rows="dynamic",
+            hide_index=True,
+            column_config={
+                "사용": st.column_config.CheckboxColumn("사용", default=True, width="small"),
+                "원래단어": st.column_config.TextColumn("원래단어", width="medium"),
+                "치환단어": st.column_config.TextColumn("치환단어", width="medium"),
+                "설명": st.column_config.TextColumn("설명", width="large"),
+            },
+            key="synonym_rules_editor",
+        )
+        st.session_state.synonym_rules = edited_rules_df.to_dict("records")
+        active_synonym_map = build_synonym_map_from_rules(st.session_state.synonym_rules)
+    else:
+        st.caption("현재 원문 어휘를 있는 그대로 유지합니다. (자동 강제 치환 비활성화)")
+
+    # Tab 1 HITL에서 사용자가 직접 승인한 규칙이 있는 경우 병합
+    for k_hitl, v_hitl in st.session_state.approved_synonym_map.items():
+        if k_hitl not in active_synonym_map:
+            active_synonym_map[k_hitl] = v_hitl
+
+with st.sidebar.expander("🚫 불용어 프리셋 & 제외 단어 관리", expanded=True):
+    stopword_preset = st.selectbox(
+        "불용어 프리셋",
+        options=["기본 한국어 불용어", "학술·논문용 불용어", "사용 안 함 (직접 입력만)"],
+        index=0,
+        help="선택한 프리셋의 불용어는 TF-IDF, N-gram, LDA, 네트워크 전체에 일괄 선적용됩니다.",
+    )
+    if stopword_preset == "학술·논문용 불용어":
+        st.caption("포함 예시: 분석, 연구, 탐색, 영향, 사례, 방안, 중심, 고찰, 실태, 효과, 인식, 비교, 현황, 모형, 개발, 적용...")
+    elif stopword_preset == "기본 한국어 불용어":
+        st.caption("포함 예시: 것, 수, 등, 경우, 때문, 관련, 통해, 대한, 위해, 정도, 내용, 부분...")
+
+    stopwords_add_text = st.text_area(
+        "추가 불용어 (쉼표/줄바꿈 구분)",
+        value="",
+        placeholder="예: 도입, 활용, 학생",
+    )
+    stopwords_keep_text = st.text_input(
+        "예외 살릴 단어 (프리셋에서 제외 안 함)",
+        value="",
+        placeholder="예: 효과, 모형",
+        help="프리셋에 들어있더라도 이번 분석에서 꼭 보고 싶은 단어가 있다면 입력하세요.",
+    )
+
+    preset_sw_set = get_stopword_preset(stopword_preset)
+    add_sw_set = {w.strip() for w in stopwords_add_text.replace("\n", ",").split(",") if w.strip()}
+    keep_sw_set = {w.strip() for w in stopwords_keep_text.replace("\n", ",").split(",") if w.strip()}
+    stopwords_set = (preset_sw_set | add_sw_set) - keep_sw_set
 
 # ==========================================
 # 4. 데이터 로드 및 분석 실행 제어
@@ -526,15 +625,22 @@ try:
                 text_column=selected_col,
                 min_length=min_length,
                 stopwords=stopwords_set,
-                replacement_map=st.session_state.approved_synonym_map,
+                replacement_map=active_synonym_map,
+                auto_normalize=False,
                 strip_structural_noise=clean_noise_toggle,
                 apply_df_filter=filter_max_df,
+                compound_mode=compound_mode,
+                core_terms=core_terms_set,
+                normalize_spacing=normalize_spacing,
+                override_stopwords=True,
             )
         else:
             word_counter, doc_tokens = parse_keyword_table(
                 raw_content if isinstance(raw_content, pd.DataFrame) else pd.read_csv(io.StringIO(raw_content)),
                 min_length=min_length,
                 stopwords=stopwords_set,
+                replacement_map=active_synonym_map,
+                normalize_spacing=normalize_spacing,
             )
 
         freq_df, meta = filter_and_rank_keywords(
@@ -585,14 +691,15 @@ with tab1:
     # AI 오토파일럿 & 미세 조정 (HITL) 패널
     # ------------------------------------------
     if active_type == "type_a":
-        # 1. 100% 무개입 자동 정규화 완료 배너 (사용자가 신경 쓸 필요 없음)
+        # 현재 적용된 전처리 파이프라인 상태 요약 배너
+        syn_desc = f"동의어 치환: <b>{synonym_preset}</b> ({len(active_synonym_map)}개 규칙)" if active_synonym_map else "동의어 치환: <b>사용 안 함 (원문 유지)</b>"
         st.markdown(
-            """
-            <div style="background-color:#F0FDF4; border:1px solid #BBF7D0; border-radius:8px; padding:10px 14px; font-size:0.88rem; color:#166534; margin-bottom:12px;">
-                ✨ <b>[AI 오토파일럿 적용됨]</b> 기호 표기변형(가운뎃점·하이픈 등), 괄호 약어, 국가/산업 표준 공용어가 <b>100% 무클릭 자동 수렴</b>되어 최상의 분석 상태로 정제되었습니다.
-            </div>
-            """,
-            unsafe_allow_html=True,
+f"""
+<div style="background-color:#F0FDF4; border:1px solid #BBF7D0; border-radius:10px; padding:11px 16px; font-size:0.88rem; color:#166534; margin-bottom:14px;">
+✨ <b>[전처리 파이프라인 적용됨]</b> {syn_desc} · 복합명사: <b>{compound_mode_label}</b> · 불용어: <b>{stopword_preset}</b> ({len(stopwords_set)}개 제외)
+</div>
+""",
+unsafe_allow_html=True,
         )
 
         # 2. 원문 텍스트 문자열 확보
