@@ -1118,8 +1118,8 @@ with tab3:
         st.write("")
         run_opt_lda_btn = st.button("🚀 최적 토픽 분석 및 인사이트 실행", use_container_width=True)
 
-    # 분석 실행 및 세션 캐싱 (1:1 정렬된 aligned_raw_docs 사용 + PNG bytes 저장)
-    if run_opt_lda_btn or (st.session_state.lda_optimal_res is None) or (st.session_state.lda_optimal_k != chosen_k):
+    # 분석 실행 및 세션 캐싱 (1:1 정렬된 aligned_raw_docs 사용 + PNG bytes 저장, 구버전 세션 키 호환 방어)
+    if run_opt_lda_btn or (st.session_state.lda_optimal_res is None) or ("png_fig" not in st.session_state.lda_optimal_res) or (st.session_state.lda_optimal_k != chosen_k):
         with st.spinner("단일 최적 토픽 모델링 및 구조 분석을 처리 중입니다..."):
             topic_df, insights_dict, fig_lda_opt, fig_pie, summary_text = run_optimal_lda(
                 doc_tokens,
@@ -1230,7 +1230,7 @@ with tab4:
         st.write("")
         run_net_btn = st.button("🚀 의미 연결망 & 군집 분석 실행", use_container_width=True)
 
-    if run_net_btn or (st.session_state.network_results is None):
+    if run_net_btn or (st.session_state.network_results is None) or ("png_full" not in st.session_state.network_results):
         with st.spinner("키워드 동출현 중심성 및 군집 구조를 분석하고 있습니다..."):
             net_res = run_full_network_analysis(
                 doc_tokens,
