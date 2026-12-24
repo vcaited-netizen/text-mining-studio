@@ -2,7 +2,5 @@
 gatherUsageStats = false
 
 [server]
-port = 8501
-headless = false
-enableCORS = false
-enableXsrfProtection = false
+headless = true
+maxUploadSize = 200
