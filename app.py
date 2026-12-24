@@ -51,10 +51,71 @@ from modules.lda_analyzer import (
 from modules.network_analyzer import (
     run_full_network_analysis,
 )
+from modules.timeseries_analyzer import (
+    detect_year_column,
+    run_yearly_trend_analysis,
+)
 from modules.excel_exporter import (
     export_full_text_mining_report,
     create_charts_zip,
 )
+
+
+def _fig_to_png_bytes(fig: plt.Figure, dpi: int = 150) -> bytes:
+    """Matplotlib Figure를 즉시 PNG bytes로 렌더링하고 메모리를 해제합니다."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_preprocessor_res():
+    """Kiwi 형태소 분석기 인스턴스를 앱 세션 전체에서 단 1회만 로드합니다."""
+    from modules.preprocessor import get_korean_preprocessor
+    return get_korean_preprocessor()
+
+
+@st.cache_data(show_spinner=False)
+def cached_load_data(file_bytes_or_path, filename: str):
+    """업로드된 파일 바이트 또는 샘플 경로를 캐싱하여 반복 읽기를 방지합니다."""
+    if isinstance(file_bytes_or_path, bytes):
+        return load_file_content(io.BytesIO(file_bytes_or_path), filename)
+    return load_file_content(file_bytes_or_path, filename)
+
+
+@st.cache_data(show_spinner=False)
+def cached_process_raw_text(
+    file_key: str,
+    raw_content,
+    text_column,
+    min_length: int,
+    stopwords_tuple: tuple,
+    synonym_items_tuple: tuple,
+    clean_noise_toggle: bool,
+    filter_max_df: bool,
+    compound_mode: str,
+    core_terms_tuple: tuple,
+    normalize_spacing: bool,
+):
+    """전처리 파라미터 조합별로 Kiwi 형태소 분석 결과를 캐싱해 재실행 시 즉시 응답합니다."""
+    _ = get_cached_preprocessor_res()
+    return process_raw_text(
+        raw_content,
+        text_column=text_column,
+        min_length=min_length,
+        stopwords=set(stopwords_tuple),
+        replacement_map=dict(synonym_items_tuple),
+        auto_normalize=False,
+        strip_structural_noise=clean_noise_toggle,
+        apply_df_filter=filter_max_df,
+        compound_mode=compound_mode,
+        core_terms=set(core_terms_tuple),
+        normalize_spacing=normalize_spacing,
+        override_stopwords=True,
+        return_details=True,
+    )
 
 # 1. 페이지 레이아웃 및 폰트 설정
 st.set_page_config(
@@ -374,17 +435,21 @@ elif st.session_state.sample_selected:
 else:
     file_key = None
 
-# 새 파일이 업로드되거나 샘플이 바뀌면 분석 대기 상태로 초기화
+# 새 파일이 업로드되거나 샘플이 바뀌면 분석 대기 상태로 초기화 (domain_weights 포함)
 if file_key != st.session_state.last_file_key:
     st.session_state.last_file_key = file_key
     st.session_state.analysis_started = False
     st.session_state.report_data = {}
     st.session_state.report_charts = {}
     st.session_state.all_generated_charts = {}
+    st.session_state.domain_weights = {}
     st.session_state.lda_optimal_res = None
     st.session_state.lda_optimal_k = None
     st.session_state.network_results = None
     st.session_state.approved_synonym_map = {}
+
+if "last_param_signature" not in st.session_state:
+    st.session_state.last_param_signature = None
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("⚙️ 전처리 파라미터")
@@ -407,8 +472,8 @@ with st.sidebar.expander("🛡️ 스마트 노이즈 필터링 하네스", expa
     )
     filter_max_df = st.checkbox(
         "초고빈도 배경어 자동 컷 (문서 85% 이상 출현)",
-        value=True,
-        help="전체 문서의 85% 이상에서 무차별 등장하여 도메인 변별력이 없는 공통 배경어를 차단합니다.",
+        value=False,
+        help="기본값 꺼짐(False): 특정 검색어로 수집한 논문 데이터에서는 검색 핵심어 자체가 85% 이상 등장할 수 있으므로 필요 시에만 켜세요. 켜면 제외된 단어가 투명성 패널에 표시됩니다.",
     )
 
 with st.sidebar.expander("🧩 복합명사 분리 & 띄어쓰기 정규화", expanded=True):
@@ -566,7 +631,10 @@ unsafe_allow_html=True,
     st.stop()
 
 try:
-    raw_content = load_file_content(current_file, current_filename)
+    if uploaded_file is not None:
+        raw_content = cached_load_data(uploaded_file.getvalue(), current_filename)
+    else:
+        raw_content = cached_load_data(current_file, current_filename)
     detected_type = detect_data_type(raw_content)
 
     if type_mode == "유형 A (원문 텍스트)":
@@ -585,6 +653,30 @@ except Exception as e:
     st.error(f"데이터 파일을 읽는 중 오류가 발생했습니다: {e}")
     st.stop()
 
+# 전처리 파라미터 시그니처 감지 -> 변경 시 Tab 3(LDA) · Tab 4(네트워크) · 차트 캐시 자동 초기화
+param_signature = (
+    file_key,
+    active_type,
+    selected_col,
+    min_k,
+    exclude_top_1,
+    min_length,
+    clean_noise_toggle,
+    filter_max_df,
+    compound_mode,
+    normalize_spacing,
+    tuple(sorted(core_terms_set)),
+    tuple(sorted(active_synonym_map.items())),
+    tuple(sorted(stopwords_set)),
+)
+if st.session_state.last_param_signature is not None and param_signature != st.session_state.last_param_signature:
+    st.session_state.lda_optimal_res = None
+    st.session_state.lda_optimal_k = None
+    st.session_state.network_results = None
+    st.session_state.all_generated_charts = {}
+    st.session_state.report_charts = {}
+st.session_state.last_param_signature = param_signature
+
 st.sidebar.markdown("---")
 if st.sidebar.button("🔍 분석", type="primary", use_container_width=True, key="btn_sidebar_analyze"):
     st.session_state.analysis_started = True
@@ -594,7 +686,7 @@ if st.sidebar.button("🔍 분석", type="primary", use_container_width=True, ke
 
 if not st.session_state.analysis_started:
     type_label = "유형 A (원문 텍스트 · Kiwi 형태소 분석)" if active_type == "type_a" else "유형 B (키워드 빈도표)"
-    noise_status = "ON (구조적 잡음 + 85% 배경어 차단)" if (clean_noise_toggle and filter_max_df) else "사용자 맞춤"
+    noise_status = "구조적 잡음 + 85% 배경어 컷" if (clean_noise_toggle and filter_max_df) else ("구조적 잡음 소거" if clean_noise_toggle else "사용자 맞춤")
     st.markdown(
 f"""
 <div class="ready-card">
@@ -614,25 +706,27 @@ unsafe_allow_html=True,
         st.rerun()
     st.stop()
 
+prep_details: dict = {"removed_stopwords": {}, "outlier_stops": [], "applied_synonyms": {}, "auto_core_terms_count": 0}
+aligned_raw_docs: list = []
+
 try:
     with st.spinner("형태소 분석 및 텍스트 마이닝을 처리하고 있습니다..."):
         if active_type == "type_a":
             if not _KIWI_AVAILABLE:
                 st.error("Kiwi 형태소 분석기(kiwipiepy)가 필요합니다.")
                 st.stop()
-            word_counter, doc_tokens = process_raw_text(
-                raw_content,
+            word_counter, doc_tokens, aligned_raw_docs, prep_details = cached_process_raw_text(
+                file_key=str(file_key),
+                raw_content=raw_content,
                 text_column=selected_col,
                 min_length=min_length,
-                stopwords=stopwords_set,
-                replacement_map=active_synonym_map,
-                auto_normalize=False,
-                strip_structural_noise=clean_noise_toggle,
-                apply_df_filter=filter_max_df,
+                stopwords_tuple=tuple(sorted(stopwords_set)),
+                synonym_items_tuple=tuple(sorted(active_synonym_map.items())),
+                clean_noise_toggle=clean_noise_toggle,
+                filter_max_df=filter_max_df,
                 compound_mode=compound_mode,
-                core_terms=core_terms_set,
+                core_terms_tuple=tuple(sorted(core_terms_set)),
                 normalize_spacing=normalize_spacing,
-                override_stopwords=True,
             )
         else:
             word_counter, doc_tokens = parse_keyword_table(
@@ -642,6 +736,7 @@ try:
                 replacement_map=active_synonym_map,
                 normalize_spacing=normalize_spacing,
             )
+            aligned_raw_docs = [" ".join(toks) for toks in doc_tokens]
 
         freq_df, meta = filter_and_rank_keywords(
             word_counter,
@@ -668,16 +763,47 @@ with kpi_c3:
 with kpi_c4:
     st.metric("최상위 핵심 키워드", top1_word, f"{top1_cnt:,}회 출현")
 
+# 전처리 투명성 요약 패널 ("무엇이 제거·치환되었는가")
+with st.expander("🔍 전처리 투명성 리포트 (제거된 불용어 · 85% 배경어 컷 · 동의어 치환 내역)", expanded=False):
+    tp_c1, tp_c2, tp_c3 = st.columns(3)
+    with tp_c1:
+        rem_sw = prep_details.get("removed_stopwords", {})
+        if rem_sw:
+            top_rem = rem_sw.most_common(10) if hasattr(rem_sw, "most_common") else sorted(rem_sw.items(), key=lambda x: x[1], reverse=True)[:10]
+            st.markdown("**🚫 제거된 불용어 Top 10**")
+            st.caption(", ".join([f"`{w}`({c}회)" for w, c in top_rem]))
+        else:
+            st.markdown("**🚫 제거된 불용어**")
+            st.caption("제거된 불용어 없음")
+    with tp_c2:
+        outliers = prep_details.get("outlier_stops", [])
+        st.markdown("**✂️ 85% 초고빈도 자동 컷**")
+        if filter_max_df and outliers:
+            st.warning(f"자동 제외됨: {', '.join([f'`{w}`' for w in outliers])}")
+        elif filter_max_df:
+            st.caption("85% 초과 출현 단어 없음")
+        else:
+            st.caption("비활성화됨 (검색 주제어 보존 모드)")
+    with tp_c3:
+        syn_applied = prep_details.get("applied_synonyms", {})
+        st.markdown("**🔤 동의어 치환 적용 내역**")
+        if syn_applied:
+            top_syn = syn_applied.most_common(8) if hasattr(syn_applied, "most_common") else list(syn_applied.items())[:8]
+            st.caption(", ".join([f"`{k}`({c}회)" for k, c in top_syn]))
+        else:
+            st.caption("원문 유지 (치환 0건)")
+
 st.write("")
 
 # ==========================================
 # 5. 메인 탭 인터페이스
 # ==========================================
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📊 빈도 · TF-IDF",
     "🔗 연어 (2·3·4-gram)",
     "🧠 토픽 · 인사이트",
     "🕸️ 의미 연결망 · 군집",
+    "📅 시계열 트렌드",
     "📑 리포트 · 내보내기",
 ])
 
@@ -811,19 +937,19 @@ unsafe_allow_html=True,
     freq_weights = dict(zip(freq_df["키워드"], freq_df["빈도수"]))
     fig_wc_freq, fig_wc_tfidf = generate_dual_wordclouds(freq_weights, adjusted_weights, top_n=60)
 
-    st.session_state.all_generated_charts["01_워드클라우드_단순빈도"] = fig_wc_freq
-    st.session_state.all_generated_charts["02_워드클라우드_보정TFIDF"] = fig_wc_tfidf
-    st.session_state.report_charts["단어빈도_TFIDF"] = fig_wc_tfidf
+    png_wc_freq = _fig_to_png_bytes(fig_wc_freq, dpi=160)
+    png_wc_tfidf = _fig_to_png_bytes(fig_wc_tfidf, dpi=160)
+    st.session_state.all_generated_charts["01_워드클라우드_단순빈도"] = png_wc_freq
+    st.session_state.all_generated_charts["02_워드클라우드_보정TFIDF"] = png_wc_tfidf
+    st.session_state.report_charts["단어빈도_TFIDF"] = png_wc_tfidf
 
     with wc_col1:
         st.markdown("##### ① 출현 빈도(Frequency) 기반")
-        st.pyplot(fig_wc_freq)
-        plt.close(fig_wc_freq)
+        st.image(png_wc_freq, use_container_width=True)
 
     with wc_col2:
         st.markdown("##### ② TF-IDF 가중치 기반 (도메인 보정 반영)")
-        st.pyplot(fig_wc_tfidf)
-        plt.close(fig_wc_tfidf)
+        st.image(png_wc_tfidf, use_container_width=True)
 
     st.markdown("---")
     st.subheader("📈 상위 키워드 출현 빈도수 순위")
@@ -843,9 +969,9 @@ unsafe_allow_html=True,
         ax.spines["right"].set_visible(False)
         ax.grid(axis="x", linestyle="--", alpha=0.3)
         fig_bar.tight_layout()
-        st.pyplot(fig_bar)
-        st.session_state.all_generated_charts["03_상위키워드_출현빈도_바차트"] = fig_bar
-        plt.close(fig_bar)
+        png_bar = _fig_to_png_bytes(fig_bar, dpi=140)
+        st.image(png_bar, use_container_width=True)
+        st.session_state.all_generated_charts["03_상위키워드_출현빈도_바차트"] = png_bar
 
         # ----------------------------------------------------
         # TOP 100 어휘 전수 랭킹 및 지프-파레토 롱테일 분석
@@ -876,15 +1002,15 @@ unsafe_allow_html=True,
 
         with t100_tab1:
             fig_top100_bars = plot_top100_horizontal_bars(freq_df, top_n=100)
-            st.pyplot(fig_top100_bars)
-            st.session_state.all_generated_charts["04_TOP100_어휘_전수랭킹_바차트"] = fig_top100_bars
-            plt.close(fig_top100_bars)
+            png_top100_bars = _fig_to_png_bytes(fig_top100_bars, dpi=140)
+            st.image(png_top100_bars, use_container_width=True)
+            st.session_state.all_generated_charts["04_TOP100_어휘_전수랭킹_바차트"] = png_top100_bars
 
         with t100_tab2:
             fig_top100_pareto = plot_top100_pareto_curve(freq_df, top_n=100)
-            st.pyplot(fig_top100_pareto)
-            st.session_state.all_generated_charts["05_TOP100_롱테일_파레토곡선"] = fig_top100_pareto
-            plt.close(fig_top100_pareto)
+            png_top100_pareto = _fig_to_png_bytes(fig_top100_pareto, dpi=140)
+            st.image(png_top100_pareto, use_container_width=True)
+            st.session_state.all_generated_charts["05_TOP100_롱테일_파레토곡선"] = png_top100_pareto
 
 # ------------------------------------------
 # Tab 2: N-gram 연어 분석 (2, 3, 4-gram 자동 렌더링)
@@ -914,8 +1040,9 @@ with tab2:
             title=f"{label_prefix} 단위 상위 {n_val}-gram 출현 빈도",
             color=color_map[n_val],
         )
-        ngram_charts_dict[n_val] = fig_n
-        st.session_state.all_generated_charts[f"04_연어분석_{label_prefix}_{n_val}gram"] = fig_n
+        png_n = _fig_to_png_bytes(fig_n, dpi=150)
+        ngram_charts_dict[n_val] = png_n
+        st.session_state.all_generated_charts[f"04_연어분석_{label_prefix}_{n_val}gram"] = png_n
 
     combined_ngram_df = pd.concat([ngram_data_dict[2], ngram_data_dict[3], ngram_data_dict[4]], ignore_index=True)
     st.session_state.report_data["연어분석_Ngram"] = combined_ngram_df
@@ -933,8 +1060,7 @@ with tab2:
     with ng_tab2:
         c1, c2 = st.columns([1.1, 1.0])
         with c1:
-            st.pyplot(ngram_charts_dict[2])
-            plt.close(ngram_charts_dict[2])
+            st.image(ngram_charts_dict[2], use_container_width=True)
         with c2:
             st.dataframe(ngram_data_dict[2], use_container_width=True, height=380, hide_index=True)
             if not ngram_data_dict[2].empty:
@@ -944,8 +1070,7 @@ with tab2:
     with ng_tab3:
         c1, c2 = st.columns([1.1, 1.0])
         with c1:
-            st.pyplot(ngram_charts_dict[3])
-            plt.close(ngram_charts_dict[3])
+            st.image(ngram_charts_dict[3], use_container_width=True)
         with c2:
             st.dataframe(ngram_data_dict[3], use_container_width=True, height=380, hide_index=True)
             if not ngram_data_dict[3].empty:
@@ -955,8 +1080,7 @@ with tab2:
     with ng_tab4:
         c1, c2 = st.columns([1.1, 1.0])
         with c1:
-            st.pyplot(ngram_charts_dict[4])
-            plt.close(ngram_charts_dict[4])
+            st.image(ngram_charts_dict[4], use_container_width=True)
         with c2:
             st.dataframe(ngram_data_dict[4], use_container_width=True, height=380, hide_index=True)
             if not ngram_data_dict[4].empty:
@@ -994,37 +1118,29 @@ with tab3:
         st.write("")
         run_opt_lda_btn = st.button("🚀 최적 토픽 분석 및 인사이트 실행", use_container_width=True)
 
-    # 분석 실행 및 세션 캐싱
+    # 분석 실행 및 세션 캐싱 (1:1 정렬된 aligned_raw_docs 사용 + PNG bytes 저장)
     if run_opt_lda_btn or (st.session_state.lda_optimal_res is None) or (st.session_state.lda_optimal_k != chosen_k):
-        with st.spinner("단일 최적 토픽 모델링 및 도메인 심층 인사이트를 분석 중입니다..."):
-            # 실제 원문 문장 리스트 확보
-            corpus_lines = []
-            if isinstance(raw_content, str):
-                corpus_lines = [l.strip() for l in raw_content.splitlines() if len(l.strip()) >= 10]
-            elif isinstance(raw_content, pd.DataFrame):
-                col_t = selected_col if selected_col and selected_col in raw_content.columns else raw_content.columns[0]
-                corpus_lines = [str(x).strip() for x in raw_content[col_t].dropna() if len(str(x).strip()) >= 10]
-            else:
-                corpus_lines = [" ".join(tokens) for tokens in doc_tokens]
-
+        with st.spinner("단일 최적 토픽 모델링 및 구조 분석을 처리 중입니다..."):
             topic_df, insights_dict, fig_lda_opt, fig_pie, summary_text = run_optimal_lda(
                 doc_tokens,
-                raw_corpus=corpus_lines,
+                raw_corpus=aligned_raw_docs,
                 num_topics=chosen_k,
                 top_words_count=8,
             )
+            png_lda_opt = _fig_to_png_bytes(fig_lda_opt, dpi=150)
+            png_lda_pie = _fig_to_png_bytes(fig_pie, dpi=150)
             st.session_state.lda_optimal_res = {
                 "topic_df": topic_df,
                 "insights_dict": insights_dict,
-                "fig": fig_lda_opt,
-                "fig_pie": fig_pie,
+                "png_fig": png_lda_opt,
+                "png_pie": png_lda_pie,
                 "summary": summary_text,
             }
             st.session_state.lda_optimal_k = chosen_k
             st.session_state.report_data["토픽모델링_LDA"] = topic_df
-            st.session_state.report_charts["토픽모델링_LDA"] = fig_lda_opt
-            st.session_state.all_generated_charts["06_최적LDA_토픽확률분포"] = fig_lda_opt
-            st.session_state.all_generated_charts["06_최적LDA_점유율분포"] = fig_pie
+            st.session_state.report_charts["토픽모델링_LDA"] = png_lda_opt
+            st.session_state.all_generated_charts["06_최적LDA_토픽확률분포"] = png_lda_opt
+            st.session_state.all_generated_charts["06_최적LDA_점유율분포"] = png_lda_pie
 
     res_lda = st.session_state.lda_optimal_res
 
@@ -1033,7 +1149,7 @@ with tab3:
         st.markdown(
             f"""
             <div class="summary-box">
-                <b>📌 데이터 전체 담론 총평 (Executive Summary)</b><br>
+                <b>📌 데이터 전체 담론 요약</b><br>
                 {res_lda['summary']}
             </div>
             """,
@@ -1078,12 +1194,10 @@ with tab3:
         st.subheader("📊 최적 토픽 모델링 시각화 분석")
         col_viz1, col_viz2 = st.columns([1.3, 1.0])
         with col_viz1:
-            st.pyplot(res_lda["fig"])
-            plt.close(res_lda["fig"])
+            st.image(res_lda["png_fig"], use_container_width=True)
         with col_viz2:
-            if "fig_pie" in res_lda and res_lda["fig_pie"]:
-                st.pyplot(res_lda["fig_pie"])
-                plt.close(res_lda["fig_pie"])
+            if res_lda.get("png_pie"):
+                st.image(res_lda["png_pie"], use_container_width=True)
 
         st.markdown("---")
         # 4. 정형 요약 테이블
@@ -1118,34 +1232,32 @@ with tab4:
 
     if run_net_btn or (st.session_state.network_results is None):
         with st.spinner("키워드 동출현 중심성 및 군집 구조를 분석하고 있습니다..."):
-            # 실제 원문 문장 리스트 확보
-            corpus_lines_net = []
-            if isinstance(raw_content, str):
-                corpus_lines_net = [l.strip() for l in raw_content.splitlines() if len(l.strip()) >= 10]
-            elif isinstance(raw_content, pd.DataFrame):
-                col_t = selected_col if selected_col and selected_col in raw_content.columns else raw_content.columns[0]
-                corpus_lines_net = [str(x).strip() for x in raw_content[col_t].dropna() if len(str(x).strip()) >= 10]
-            else:
-                corpus_lines_net = [" ".join(tokens) for tokens in doc_tokens]
-
             net_res = run_full_network_analysis(
                 doc_tokens,
                 top_n_keywords=top_k_net,
                 min_cooccurrence=min_co_occ,
                 excluded_keywords=excluded_list,
-                raw_corpus=corpus_lines_net,
+                raw_corpus=aligned_raw_docs,
             )
+            # Figure 객체는 즉시 PNG bytes로 렌더링 후 메모리 해제
+            net_res["png_full"] = _fig_to_png_bytes(net_res.pop("fig_full"), dpi=150)
+            net_res["png_subgrids"] = _fig_to_png_bytes(net_res.pop("fig_subgrids"), dpi=150)
+            net_res["png_meta"] = _fig_to_png_bytes(net_res.pop("fig_meta"), dpi=150)
             st.session_state.network_results = net_res
+
+            st.session_state.report_charts["네트워크_중심성"] = net_res["png_full"]
+            st.session_state.all_generated_charts["07_네트워크_전체SpringLayout"] = net_res["png_full"]
+            st.session_state.all_generated_charts["08_네트워크_CNM유도서브그래프그리드"] = net_res["png_subgrids"]
+            st.session_state.all_generated_charts["09_네트워크_CNM메타그래프"] = net_res["png_meta"]
 
     res = st.session_state.network_results
     if res:
-        st.subheader("💡 도출된 핵심 군집별 실무 심층 인사이트 매트릭스")
-        
+        st.subheader("🧩 도출된 핵심 군집별 객관적 구조 분석")
+
         comm_insights = res.get("comm_insights", {})
         if comm_insights:
             for c_idx, c_info in comm_insights.items():
                 with st.container(border=True):
-                    # 1. 헤더: 군집 번호, 제목, 전략적 역할 배지
                     col_ch1, col_ch2 = st.columns([3.5, 1.4])
                     with col_ch1:
                         st.markdown(f"### 🧩 군집 #{c_idx}: {c_info['title']}")
@@ -1162,68 +1274,44 @@ with tab4:
                         )
 
                     st.markdown(
-                        f"<span style='color:#64748B; font-size:0.86rem;'>🔑 <b>핵심 대표 단어</b>: {', '.join(c_info.get('top_words', []))} "
-                        f"| <b>소속 규모</b>: {c_info.get('word_count', 0)}개 단어 (총 {c_info.get('total_freq', 0):,}회 출현)</span>",
+                        f"<span style='color:#334155; font-size:0.9rem;'>🔑 <b>중심성 Top 키워드</b>: {', '.join(c_info.get('top_centrality_words', c_info.get('top_words', [])))}</span>",
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown(
+                        f"<span style='color:#4F46E5; font-size:0.88rem;'>📐 <b>구조 지표</b>: 소속 {c_info.get('word_count', 0)}개 단어 (총 {c_info.get('total_freq', 0):,}회) · 내부 연결 밀도 <b>{c_info.get('internal_density', 0.0):.3f}</b> · 타 군집 교차 연결 <b>{c_info.get('cross_edges', 0)}개 ({c_info.get('cross_weight', 0):,}회)</b></span>",
                         unsafe_allow_html=True,
                     )
                     st.write("")
 
-                    # 2. 실제 대표 원문 문맥 발췌 (Exemplar Grounding)
                     exemplars = c_info.get("exemplars", [])
                     if exemplars:
-                        quotes_net = "\n\n".join([f"> 💬 *\"{ex}\"*" for ex in exemplars])
-                        st.info(f"**[군집 핵심 대표 원문 문맥 발췌]**\n\n{quotes_net}")
-
-                    # 3. 3차원 심층 인사이트
-                    st.markdown(f"📌 **담론 생태계 내 포지셔닝 및 의미**: {c_info.get('position', '')}")
-                    st.markdown(f"⚠️ **군집 내 핵심 쟁점 및 역학 관계**: :orange[{c_info.get('dynamics', '')}]")
-                    st.markdown(f"💡 **전략적 정책 및 실무 실행 제언**: :blue[{c_info.get('strategy', '')}]")
-        elif not res["comm_summary_df"].empty:
-            for _, c_row in res["comm_summary_df"].iterrows():
-                with st.container(border=True):
-                    st.markdown(f"### 🧩 {c_row.get('군집 ID', '')}: {c_row.get('군집 명칭', '')}")
-                    st.caption(f"소속 단어수: {c_row.get('소속 단어수', 0)}개 | 총 출현빈도: {c_row.get('총 출현빈도', '')}")
-                    st.markdown(f"📌 **포지셔닝 및 의미**: {c_row.get('포지셔닝 및 의미', c_row.get('군집 분석 내용', ''))}")
-                    st.markdown(f"⚠️ **핵심 쟁점**: :orange[{c_row.get('핵심 쟁점 및 역학', '')}]")
-                    st.markdown(f"💡 **실행 제언**: :blue[{c_row.get('전략적 실행 제언', '')}]")
+                        quotes_net = "\n\n".join([f"> 💬 **{i+1}.** *\"{ex}\"*" for i, ex in enumerate(exemplars)])
+                        st.info(f"**[해당 군집 대표 문서 (원문 상위 {len(exemplars)}건)]**\n\n{quotes_net}")
 
         st.markdown("---")
-        st.subheader("🌐 1. 전체 키워드 의미 연결망 (Spring Layout)")
-        st.pyplot(res["fig_full"])
-        st.session_state.report_charts["네트워크_중심성"] = res["fig_full"]
-        st.session_state.all_generated_charts["07_네트워크_전체SpringLayout"] = res["fig_full"]
-        plt.close(res["fig_full"])
+        st.subheader("🌐 1. 전체 키워드 의미 연결망")
+        net_view_tab1, net_view_tab2 = st.tabs(["🖱️ 인터랙티브 탐색 뷰 (확대 · 드래그 · 호버)", "🖼️ 고해상도 정적 이미지 (보고서용)"])
+        with net_view_tab1:
+            if res.get("fig_interactive") is not None:
+                st.plotly_chart(res["fig_interactive"], use_container_width=True)
+            else:
+                st.image(res["png_full"], use_container_width=True)
+        with net_view_tab2:
+            st.image(res["png_full"], use_container_width=True)
 
         st.markdown("---")
         st.subheader("🧩 2. 군집별 세부 연결 서브그래프")
-        st.pyplot(res["fig_subgrids"])
-        st.session_state.all_generated_charts["08_네트워크_CNM유도서브그래프그리드"] = res["fig_subgrids"]
-        plt.close(res["fig_subgrids"])
+        st.image(res["png_subgrids"], use_container_width=True)
 
         st.markdown("---")
         st.subheader("🔄 3. 군집 간 상호 연계 메타 그래프 (Meta-Graph)")
-        st.markdown(
-            """
-            <div style="background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:10px 14px; font-size:0.88rem; color:#334155; margin-bottom:12px;">
-                💡 <b>메타 그래프 시각화 해석 기준</b>:
-                <ul style="margin:4px 0 0 18px; padding:0;">
-                    <li><b>원의 크기 (노드 크기)</b>: 군집 내 소속 단어 수 및 <b>원문 내 총 출현 빈도수</b>를 결합 반영 (핵심 영향력이 큰 군집일수록 원이 큽니다).</li>
-                    <li><b>선의 굵기 및 색상</b>: 두 군집 간 <b>상호 동출현 횟수</b>에 비례 (선이 굵고 짙을수록 담론 간 결합력이 강한 핵심 축입니다).</li>
-                    <li><b>선의 스타일</b>: <b>굵은 실선</b>(핵심 담론 결합축) vs <b>점선</b>(보조적·지엽적 연결)으로 구분됩니다.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        st.pyplot(res["fig_meta"])
-        st.session_state.all_generated_charts["09_네트워크_CNM메타그래프"] = res["fig_meta"]
-        plt.close(res["fig_meta"])
+        st.image(res["png_meta"], use_container_width=True)
 
         if res.get("meta_insight_summary"):
             st.markdown(
                 f"""
                 <div class="summary-box" style="margin-top:14px;">
-                    <b>🔄 군집 간 상호 연계 및 시너지 총평 (Cross-Cluster Synergy)</b><br>
+                    <b>🔄 군집 간 교차 연결 요약</b><br>
                     {res['meta_insight_summary']}
                 </div>
                 """,
@@ -1231,22 +1319,68 @@ with tab4:
             )
 
         st.markdown("---")
-        st.subheader("📋 4. 상위 키워드 중심성 분석표 (Degree / Betweenness / Closeness)")
+        st.subheader("📋 4. 군집 구조 요약표 & 키워드 중심성 분석표")
+        if not res["comm_summary_df"].empty:
+            st.dataframe(res["comm_summary_df"], use_container_width=True, hide_index=True)
         st.dataframe(res["centrality_df"], use_container_width=True, height=280, hide_index=True)
         st.session_state.report_data["네트워크_중심성"] = res["centrality_df"]
 
 # ------------------------------------------
-# Tab 5: 서식화 엑셀 리포트 & ZIP 다운로드
+# Tab 5: 시계열(연도별) 트렌드 분석
 # ------------------------------------------
 with tab5:
+    st.subheader("📅 시계열(연도별) 문서 및 핵심 키워드 트렌드 분석")
+    if isinstance(raw_content, pd.DataFrame) and active_type == "type_a":
+        detected_y_col = detect_year_column(raw_content)
+        all_cols = list(raw_content.columns)
+        default_y_idx = all_cols.index(detected_y_col) if detected_y_col in all_cols else 0
+        year_col_sel = st.selectbox("연도/날짜 컬럼 선택", options=all_cols, index=default_y_idx)
+
+        top_kws_list = freq_df["키워드"].tolist() if not freq_df.empty else []
+        top_n_trend = st.slider("추이 비교할 상위 키워드 수", min_value=2, max_value=8, value=5)
+
+        doc_trend_df, kw_trend_df, fig_doc_t, fig_kw_t = run_yearly_trend_analysis(
+            raw_content,
+            year_col=year_col_sel,
+            text_col=selected_col,
+            doc_tokens=doc_tokens,
+            aligned_raw_docs=aligned_raw_docs,
+            top_keywords=top_kws_list,
+            top_n_kw=top_n_trend,
+        )
+        if not doc_trend_df.empty:
+            png_doc_t = _fig_to_png_bytes(fig_doc_t, dpi=140)
+            png_kw_t = _fig_to_png_bytes(fig_kw_t, dpi=140)
+            st.session_state.all_generated_charts["10_시계열_연도별문서추이"] = png_doc_t
+            st.session_state.all_generated_charts["11_시계열_핵심키워드추이"] = png_kw_t
+            st.session_state.report_data["시계열_트렌드"] = kw_trend_df
+
+            ts_c1, ts_c2 = st.columns(2)
+            with ts_c1:
+                st.image(png_doc_t, use_container_width=True)
+                st.dataframe(doc_trend_df, use_container_width=True, hide_index=True)
+            with ts_c2:
+                st.image(png_kw_t, use_container_width=True)
+                st.dataframe(kw_trend_df, use_container_width=True, hide_index=True)
+        else:
+            plt.close(fig_doc_t)
+            plt.close(fig_kw_t)
+            st.info(f"선택하신 `{year_col_sel}` 컬럼에서 4자리 연도(예: 2020~2026)를 찾지 못했습니다. 발행년/날짜 컬럼을 선택해 주세요.")
+    else:
+        st.info("📅 시계열 트렌드 분석은 **연도/날짜 컬럼이 포함된 CSV 또는 엑셀(.xlsx/.xls) 원문 파일**을 업로드했을 때 활성화됩니다.")
+
+# ------------------------------------------
+# Tab 6: 서식화 엑셀 리포트 & ZIP 다운로드
+# ------------------------------------------
+with tab6:
     st.subheader("📑 분석 리포트 및 시각화 패키지 다운로드")
     
     st.markdown(
         """
         <div class="export-box">
             <b>💼 분석 종합 결과물 다운로드 안내</b><br>
-            • <b>다중 워크시트 서식화 엑셀 (.xlsx)</b>: <code>[단어빈도_TFIDF]</code>, <code>[연어분석_Ngram]</code>, <code>[토픽모델링_LDA]</code>, <code>[네트워크_중심성]</code>의 정형 데이터와 <b>사이트에서 생성된 모든 시각화 이미지(워드클라우드 2종, TOP 15/100·파레토 곡선, 2·3·4-gram, LDA 분포, 네트워크 3종 등)</b>가 각 시트 우측에 누락 없이 모두 삽입된 완성형 보고서<br>
-            • <b>시각화 차트 일괄 패키지 (.zip)</b>: 생성된 전체 고해상도(200 DPI) PNG 이미지 일괄 압축
+            • <b>다중 워크시트 서식화 엑셀 (.xlsx)</b>: <code>[단어빈도_TFIDF]</code>, <code>[연어분석_Ngram]</code>, <code>[토픽모델링_LDA]</code>, <code>[네트워크_중심성]</code>(및 시계열)의 정형 데이터와 <b>사이트에서 생성된 모든 시각화 이미지</b>가 각 시트 우측에 누락 없이 모두 삽입된 완성형 보고서<br>
+            • <b>시각화 차트 일괄 패키지 (.zip)</b>: 생성된 전체 고해상도 PNG 이미지 일괄 압축
         </div>
         """,
         unsafe_allow_html=True,
@@ -1264,7 +1398,6 @@ with tab5:
                     chart_cell="I3",
                     all_charts_dict=st.session_state.all_generated_charts,
                 )
-                plt.close('all')
                 st.success(f"✅ 서식화 엑셀 리포트 생성 완료! (총 {len(st.session_state.all_generated_charts)}종의 차트 이미지 모두 포함)")
                 st.download_button(
                     label="📥 종합 엑셀 리포트 다운로드 (.xlsx)",
@@ -1279,7 +1412,6 @@ with tab5:
         if st.button("📦 전체 차트 고화질 PNG 일괄 압축 (.zip)", use_container_width=True):
             with st.spinner("생성된 모든 시각화 차트를 고해상도 PNG로 압축 패키징 중입니다..."):
                 zip_bytes = create_charts_zip(st.session_state.all_generated_charts, dpi=200)
-                plt.close('all')
                 st.success(f"✅ 총 {len(st.session_state.all_generated_charts)}종의 차트 이미지가 성공적으로 압축되었습니다!")
                 st.download_button(
                     label=f"📥 전체 차트 이미지 ZIP 다운로드 ({len(st.session_state.all_generated_charts)}개 차트)",

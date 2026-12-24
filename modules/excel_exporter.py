@@ -53,9 +53,9 @@ def style_worksheet(ws: Any, df: pd.DataFrame, header_fill_color: str = "1E3A8A"
         cell.alignment = header_align
         cell.border = thin_border
 
-    # 2. 데이터 셀 서식 적용
+    # 2. 데이터 셀 서식 적용 (긴 텍스트 줄바꿈 및 동적 행 높이)
     for row_idx in range(2, len(df) + 2):
-        ws.row_dimensions[row_idx].height = 20
+        max_lines = 1
         for col_idx in range(1, len(df.columns) + 1):
             cell = ws.cell(row=row_idx, column=col_idx)
             cell.font = data_font
@@ -64,35 +64,48 @@ def style_worksheet(ws: Any, df: pd.DataFrame, header_fill_color: str = "1E3A8A"
             if isinstance(val, (int, float)):
                 cell.alignment = data_align_right
             else:
-                cell.alignment = data_align_center
+                val_str = str(val or "")
+                line_cnt = max(val_str.count("\n") + 1, int(math.ceil(len(val_str) / 36)) if len(val_str) > 36 else 1)
+                if line_cnt > max_lines:
+                    max_lines = line_cnt
+                if "\n" in val_str or len(val_str) > 30:
+                    cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                else:
+                    cell.alignment = data_align_center
+        ws.row_dimensions[row_idx].height = min(max(max_lines * 18, 22), 150)
 
-    # 3. 열 너비 자동 계산 (한글/특수문자 길이 보정)
+    # 3. 열 너비 자동 계산 (한글/특수문자 길이 보정 + 상한선 55 적용)
     for col in ws.columns:
         max_len = 0
         col_letter = get_column_letter(col[0].column)
         for cell in col:
             val_str = str(cell.value or "")
-            length = sum(2 if ord(c) > 127 else 1 for c in val_str)
-            if length > max_len:
-                max_len = length
-        ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
+            # 줄바꿈이 있는 경우 가장 긴 줄 기준으로 너비 측정
+            for sub_line in val_str.splitlines() or [""]:
+                length = sum(2 if ord(c) > 127 else 1 for c in sub_line)
+                if length > max_len:
+                    max_len = length
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 55)
 
 
 def insert_chart_to_sheet(
     ws: Any,
-    fig: Optional[plt.Figure],
+    fig: Optional[Any],
     cell_pos: str = "I3",
     width_px: int = 640,
 ) -> int:
     """
-    Matplotlib Figure 객체를 고해상도 PNG로 렌더링하여 워크시트의 특정 셀에 삽입합니다.
+    Matplotlib Figure 객체 또는 이미 렌더링된 PNG bytes를 워크시트의 특정 셀에 삽입합니다.
     삽입된 이미지가 차지하는 대략적인 엑셀 행(row) 수를 반환하여 다음 이미지와 겹치지 않도록 합니다.
     """
     if fig is None:
         return 0
 
     img_buf = io.BytesIO()
-    fig.savefig(img_buf, format="png", dpi=140, bbox_inches="tight")
+    if isinstance(fig, (bytes, bytearray)):
+        img_buf.write(fig)
+    else:
+        fig.savefig(img_buf, format="png", dpi=140, bbox_inches="tight")
     img_buf.seek(0)
 
     try:
@@ -103,9 +116,11 @@ def insert_chart_to_sheet(
         xl_img.width = width_px
         if orig_w > 0 and orig_h > 0:
             xl_img.height = int(width_px * (orig_h / orig_w))
-        else:
+        elif not isinstance(fig, (bytes, bytearray)):
             fig_w, fig_h = fig.get_figwidth(), fig.get_figheight()
             xl_img.height = int(width_px * (fig_h / fig_w)) if fig_w > 0 else 400
+        else:
+            xl_img.height = 400
 
         ws.add_image(xl_img, cell_pos)
         # 엑셀 기본 행 높이(약 20pt ≈ 26px) 기준으로 이미지가 차지하는 행 수 반환
@@ -124,6 +139,8 @@ def _classify_chart_to_sheet(chart_key: str) -> str:
         return "토픽모델링_LDA"
     if "네트워크" in chart_key or "CNM" in chart_key:
         return "네트워크_중심성"
+    if "시계열" in chart_key or "연도별" in chart_key:
+        return "시계열_트렌드"
     return "기타_시각화"
 
 
@@ -267,13 +284,16 @@ def create_charts_zip(
         for name, fig in charts_dict.items():
             if fig is None:
                 continue
-            img_buf = io.BytesIO()
-            fig.savefig(img_buf, format="png", dpi=dpi, bbox_inches="tight")
-            img_buf.seek(0)
+            if isinstance(fig, (bytes, bytearray)):
+                img_bytes = bytes(fig)
+            else:
+                img_buf = io.BytesIO()
+                fig.savefig(img_buf, format="png", dpi=dpi, bbox_inches="tight")
+                img_bytes = img_buf.getvalue()
 
             # 안전한 파일명 생성
             safe_name = name.replace(" ", "_").replace("/", "_")
-            zf.writestr(f"{safe_name}.png", img_buf.getvalue())
+            zf.writestr(f"{safe_name}.png", img_bytes)
 
     zip_buffer.seek(0)
     return zip_buffer

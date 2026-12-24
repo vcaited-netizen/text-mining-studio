@@ -281,35 +281,51 @@ def plot_cnm_subgraphs_grid(
         sorted_words = sorted(list(comm), key=lambda w: sub_G.degree(w), reverse=True)
         total_freq = sum(G.nodes[w].get("freq", 1) for w in comm)
 
-        # 1. 실제 대표 원문 문맥 발췌
-        exemplars = extract_community_exemplars(raw_corpus or [], sorted_words, top_n=2)
+        # 1. 실제 대표 원문 문맥 발췌 (상위 3건)
+        exemplars = extract_community_exemplars(raw_corpus or [], sorted_words, top_n=3)
 
         # 2. 역할 판정: 최대 연결 중심성 -> Hub, 최대 매개 중심성(허브 제외) -> Bridge
         is_hub = (idx == max_deg_idx)
         is_bridge = (idx == max_bet_idx and not is_hub)
+        role_badge = "핵심 허브 (최고 연결중심성)" if is_hub else ("매개 가교 (최고 매개중심성)" if is_bridge else "전문 클러스터")
 
-        # 3. [HUMANIZE-KOREAN] 3차원 심층 인사이트 합성
-        insight = humanize_community_insights(
-            comm_words=sorted_words,
-            comm_total_freq=total_freq,
-            exemplar_docs=exemplars,
-            comm_idx=idx + 1,
-            is_hub=is_hub,
-            is_bridge=is_bridge,
-        )
+        # 3. 객관적 군집 구조 지표 산출 (내부 밀도, 타 군집 교차 연결 강도, 중심성 Top 키워드)
+        internal_density = round(float(nx.density(sub_G)), 3) if len(sub_G.nodes()) >= 2 else 0.0
+        comm_set = set(comm)
+        cross_edges = 0
+        cross_weight = 0
+        for u in comm:
+            for v in G.neighbors(u):
+                if v not in comm_set:
+                    cross_edges += 1
+                    cross_weight += G[u][v].get("weight", 1)
 
+        top_cent_words = [f"{w} ({deg_centralities.get(w, 0.0):.3f})" for w in sorted_words[:5]]
+        auto_title = " · ".join(sorted_words[:3]) if sorted_words else f"군집 #{idx + 1}"
+
+        insight = {
+            "title": auto_title,
+            "role_badge": role_badge,
+            "top_words": sorted_words[:5],
+            "top_centrality_words": top_cent_words,
+            "word_count": len(comm),
+            "total_freq": total_freq,
+            "internal_density": internal_density,
+            "cross_edges": cross_edges,
+            "cross_weight": cross_weight,
+            "exemplars": exemplars,
+        }
         comm_insights_dict[idx + 1] = insight
 
         summary_rows.append({
             "군집 ID": f"군집 #{idx + 1}",
-            "군집 명칭": insight["title"],
-            "전략적 역할": insight["role_badge"],
-            "핵심 대표단어": ", ".join(sorted_words[:5]),
+            "자동 추출 라벨": auto_title,
+            "구조적 역할": role_badge,
+            "중심성 Top 키워드": ", ".join(top_cent_words),
             "소속 단어수": len(comm),
             "총 출현빈도": f"{total_freq:,}회",
-            "포지셔닝 및 의미": insight["position"],
-            "핵심 쟁점 및 역학": insight["dynamics"],
-            "전략적 실행 제언": insight["strategy"],
+            "내부 연결 밀도": f"{internal_density:.3f}",
+            "타 군집 연결(엣지/빈도)": f"{cross_edges}개 / {cross_weight:,}회",
         })
 
         if len(sub_G.edges()) > 0:
@@ -559,6 +575,120 @@ def plot_community_meta_graph(
     return fig
 
 
+def build_interactive_network_plotly(
+    G: nx.Graph,
+    communities: Optional[List[Any]] = None,
+    centrality_df: Optional[pd.DataFrame] = None,
+) -> Optional[Any]:
+    """
+    Plotly를 이용해 마우스로 확대·드래그·호버 정보 확인이 가능한
+    인터랙티브 의미 연결망 그래프를 생성합니다.
+    """
+    try:
+        import plotly.graph_objects as go
+    except ImportError:
+        return None
+
+    if len(G.nodes) == 0:
+        return None
+
+    pos = nx.spring_layout(G, k=0.72, iterations=75, seed=42)
+
+    # 노드별 군집 번호 매핑
+    node_comm: Dict[str, int] = {}
+    if communities:
+        for idx, comm in enumerate(communities):
+            for n in comm:
+                node_comm[n] = idx + 1
+
+    deg_cent = nx.degree_centrality(G)
+    bet_cent = nx.betweenness_centrality(G, weight="weight") if len(G.edges) > 0 else {n: 0.0 for n in G.nodes}
+
+    # 1. 엣지 트레이스
+    edge_x, edge_y = [], []
+    for u, v in G.edges():
+        x0, y0 = pos[u]
+        x1, y1 = pos[v]
+        edge_x.extend([x0, x1, None])
+        edge_y.extend([y0, y1, None])
+
+    edge_trace = go.Scatter(
+        x=edge_x,
+        y=edge_y,
+        line=dict(width=1.0, color="#CBD5E1"),
+        hoverinfo="none",
+        mode="lines",
+        showlegend=False,
+    )
+
+    # 2. 군집별 노드 트레이스
+    palette = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DC2626", "#0891B2", "#4F46E5", "#BE123C"]
+    comm_groups: Dict[int, List[str]] = {}
+    for n in G.nodes():
+        c_id = node_comm.get(n, 0)
+        comm_groups.setdefault(c_id, []).append(n)
+
+    max_freq = max((G.nodes[n].get("freq", 1) for n in G.nodes()), default=1)
+    traces = [edge_trace]
+
+    for c_id in sorted(comm_groups.keys()):
+        nodes_in_c = comm_groups[c_id]
+        nx_list, ny_list, sizes, texts, hovers = [], [], [], [], []
+        for n in nodes_in_c:
+            x, y = pos[n]
+            nx_list.append(x)
+            ny_list.append(y)
+            f_val = G.nodes[n].get("freq", 1)
+            sizes.append(16 + (f_val / max_freq) * 30)
+            texts.append(n)
+            neighbors = list(G.neighbors(n))[:5]
+            hovers.append(
+                f"<b>{n}</b><br>"
+                f"소속 군집: {f'군집 #{c_id}' if c_id > 0 else '미분류'}<br>"
+                f"출현 빈도: {f_val:,}회<br>"
+                f"연결 중심성: {deg_cent.get(n, 0.0):.3f}<br>"
+                f"매개 중심성: {bet_cent.get(n, 0.0):.3f}<br>"
+                f"주요 연결어: {', '.join(neighbors) if neighbors else '-'}"
+            )
+
+        c_color = palette[(c_id - 1) % len(palette)] if c_id > 0 else "#64748B"
+        traces.append(
+            go.Scatter(
+                x=nx_list,
+                y=ny_list,
+                mode="markers+text",
+                name=f"군집 #{c_id}" if c_id > 0 else "기타",
+                text=texts,
+                textposition="top center",
+                textfont=dict(size=11, color="#0F172A"),
+                hoverinfo="text",
+                hovertext=hovers,
+                marker=dict(
+                    size=sizes,
+                    color=c_color,
+                    line=dict(width=1.5, color="#FFFFFF"),
+                    opacity=0.9,
+                ),
+            )
+        )
+
+    fig = go.Figure(
+        data=traces,
+        layout=go.Layout(
+            title=dict(text="인터랙티브 의미 연결망 (마우스 확대 · 드래그 · 노드 호버)", font=dict(size=15, color="#0F172A")),
+            showlegend=True,
+            hovermode="closest",
+            margin=dict(b=15, l=15, r=15, t=45),
+            xaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
+            yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
+            plot_bgcolor="#F8FAFC",
+            paper_bgcolor="#FFFFFF",
+            height=560,
+        ),
+    )
+    return fig
+
+
 def run_full_network_analysis(
     doc_tokens: List[List[str]],
     top_n_keywords: int = 50,
@@ -566,7 +696,7 @@ def run_full_network_analysis(
     excluded_keywords: Optional[List[str]] = None,
     raw_corpus: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """동출현 상위 50개 기반 3대 중심성 및 3종 시각화, 심층 군집 인사이트를 계산하여 반환합니다."""
+    """동출현 상위 50개 기반 3대 중심성, 정적/인터랙티브 네트워크 및 객관적 군집 구조 지표를 반환합니다."""
     G, edge_df = build_top50_cooccurrence_graph(
         doc_tokens,
         top_n_keywords=top_n_keywords,
@@ -584,8 +714,9 @@ def run_full_network_analysis(
         G, communities, raw_corpus=raw_corpus
     )
     fig_meta = plot_community_meta_graph(G, communities)
+    fig_interactive = build_interactive_network_plotly(G, communities, centrality_df)
 
-    # 군집 간 크로스-인사이트(메타 연결) 총평 합성
+    # 군집 간 교차 동출현 수치 기반 객관적 요약
     meta_insight_summary = ""
     if len(communities) >= 2:
         inter_comm_weights = []
@@ -595,20 +726,19 @@ def run_full_network_analysis(
                     cross_weight = sum(G[u][v].get("weight", 1) for u in c_a for v in c_b if G.has_edge(u, v))
                     if cross_weight > 0:
                         inter_comm_weights.append((cross_weight, i + 1, j + 1))
-        
+
         if inter_comm_weights:
             inter_comm_weights.sort(key=lambda x: x[0], reverse=True)
             top_w, t_a, t_b = inter_comm_weights[0]
             name_a = comm_insights_dict.get(t_a, {}).get("title", f"군집 #{t_a}")
             name_b = comm_insights_dict.get(t_b, {}).get("title", f"군집 #{t_b}")
             meta_insight_summary = (
-                f"전체 의미 연결망 분석 결과, **군집 #{t_a}('{name_a}')**와(과) **군집 #{t_b}('{name_b}')** 간에 "
-                f"총 {top_w:,}회의 가장 강력한 상호 연계성이 관찰되었습니다. "
-                f"이는 두 영역이 담론상 서로 분리될 수 없는 '상호 보완적 정책 축'을 이루고 있음을 시사하므로, "
-                f"단편적 접근보다는 두 군집을 포괄하는 통합 패키지 전략을 수립할 때 분석의 실무적 효용이 극대화됩니다."
+                f"총 <b>{len(communities)}개 군집</b> 중 교차 동출현 빈도가 가장 높은 쌍은 "
+                f"<b>군집 #{t_a} ({name_a})</b> ↔ <b>군집 #{t_b} ({name_b})</b>이며, "
+                f"두 군집 간 총 <b>{top_w:,}회</b>의 상호 연결이 관찰되었습니다."
             )
         else:
-            meta_insight_summary = "도출된 군집들은 상호 독립적인 고유의 담론 영역을 형성하고 있으며, 각 영역별 맞춤형 접근 전략이 권고됩니다."
+            meta_insight_summary = f"총 {len(communities)}개 군집 간 교차 동출현 연결이 없는 독립 클러스터 구조입니다."
 
     return {
         "graph": G,
@@ -621,4 +751,5 @@ def run_full_network_analysis(
         "fig_full": fig_full,
         "fig_subgrids": fig_subgrids,
         "fig_meta": fig_meta,
+        "fig_interactive": fig_interactive,
     }

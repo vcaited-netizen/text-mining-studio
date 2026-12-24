@@ -417,12 +417,22 @@ class KoreanNLPPreprocessor:
 
         # 2. 정확한 토큰 완전 일치 치환 맵(동의어 수렴) 및 다단계 불용어/계량 단위 필터링
         valid_nouns = []
+        removed_stopwords = Counter()
+        applied_synonyms = Counter()
+
         for item in processed_nouns:
             form = item["form"]
             if replacement_map and form in replacement_map:
-                form = replacement_map[form]
+                new_form = replacement_map[form]
+                if new_form != form:
+                    applied_synonyms[f"{form}→{new_form}"] += 1
+                form = new_form
 
-            if len(form) < min_word_len or form in all_stopwords:
+            if form in all_stopwords:
+                removed_stopwords[form] += 1
+                continue
+
+            if len(form) < min_word_len:
                 continue
 
             # 2단계: 순수 숫자 및 계량 단위 결합 잡음(10개, 1위, 50% 등) 원천 차단
@@ -493,6 +503,8 @@ class KoreanNLPPreprocessor:
             "trigram_counts": dict(trigram_counter.most_common()),
             "fourgram_counts": dict(fourgram_counter.most_common()),
             "tokens": noun_forms,
+            "removed_stopwords": removed_stopwords,
+            "applied_synonyms": applied_synonyms,
         }
 
 
@@ -550,34 +562,54 @@ def detect_synonym_candidates(
     max_suggestions: int = 3,
 ) -> List[Dict[str, Any]]:
     """
-    [방안 2: 노이즈 원천 차단 & 초슬림 엄선 추천 (최대 2~3건 이내)]
-    - 개념이 다른 억지 어근 결합(교육 vs 교육혁신 등) 및 무차별 연어 결합을 전면 차단합니다.
-    - 백그라운드 자동 수렴 외에, 사람의 맥락적 선택이 실제로 필요한 '확신도 95% 이상의 핵심 항목'만
-      최대 2~3건으로 극도로 압축하여 제안합니다. (불필요한 항목이 없으면 0건으로 깔끔하게 유지)
+    코퍼스 내 실제 텍스트에서 발견된 괄호 약어('인공지능(AI)') 및 기호/공백 표기 변형('중·고등'↔'중고등')을
+    사용자가 검토·승인할 수 있는 후보로 최대 max_suggestions건 추천합니다.
     """
     kw_set = set(keywords)
     suggestions: List[Dict[str, Any]] = []
     registered_pairs: Set[Tuple[str, ...]] = set()
 
-    # 이미 자동 수렴된 항목 추출
-    auto_map = build_automatic_normalization_map(keywords, raw_text)
+    # 1. 기호/공백 표기 변형 후보 탐지
+    def clean_key(w: str) -> str:
+        return re.sub(r'[·\-\s\./_&]', '', w).lower()
 
-    # 사람이 문맥적으로 판단해 볼 만한 대표적인 도메인 유의어군만 선별 (최대 3건)
-    for canon, (std_name, variants, reason) in EXPANDED_DOMAIN_DICTIONARY.items():
-        # 본문에 실제로 둘 다 등장했고, 아직 자동 수렴되지 않은 의미적 유의어만 대상
-        matched = [v for v in variants if v in kw_set and v not in auto_map and v != std_name]
-        if std_name in kw_set and matched:
-            clean_vars = sorted(list(set([std_name] + matched)))
-            pair_key = tuple(clean_vars)
+    grouped: Dict[str, Set[str]] = {}
+    for w in keywords:
+        k = clean_key(w)
+        if len(k) >= 2:
+            grouped.setdefault(k, set()).add(w)
+
+    for k, v_set in grouped.items():
+        if len(v_set) > 1:
+            sorted_vars = sorted(list(v_set), key=lambda x: (len(re.findall(r'[·\-\s]', x)), len(x)))
+            canon = sorted_vars[0]
+            pair_key = tuple(sorted(v_set))
             if pair_key not in registered_pairs:
                 registered_pairs.add(pair_key)
                 suggestions.append({
-                    "canonical_form": std_name,
-                    "variants": clean_vars,
-                    "reason": f"문맥적 유의어 수렴 검토 ({reason})",
+                    "canonical_form": canon,
+                    "variants": sorted_vars,
+                    "reason": "기호/띄어쓰기 표기 변형 통일 검토",
                 })
                 if len(suggestions) >= max_suggestions:
-                    break
+                    return suggestions[:max_suggestions]
+
+    # 2. 본문 괄호 약어 후보 탐지 ('인공지능(AI)' 등)
+    if raw_text:
+        bracket_matches = re.findall(r'([가-힣a-zA-Z0-9]{2,})\s*[\(\[\{]([가-힣a-zA-Z0-9]{1,10})[\)\]\}]', raw_text)
+        for term1, term2 in bracket_matches:
+            if term1 in kw_set and term2 in kw_set and term1 != term2:
+                canon = term1 if len(term1) >= len(term2) else term2
+                pair_key = tuple(sorted([term1, term2]))
+                if pair_key not in registered_pairs:
+                    registered_pairs.add(pair_key)
+                    suggestions.append({
+                        "canonical_form": canon,
+                        "variants": [canon, term2 if canon == term1 else term1],
+                        "reason": "본문 괄호 내 원어-약어 표기 통일 검토",
+                    })
+                    if len(suggestions) >= max_suggestions:
+                        break
 
     return suggestions[:max_suggestions]
 
@@ -765,64 +797,65 @@ def process_raw_text(
     replacement_map: Optional[Dict[str, str]] = None,
     auto_normalize: bool = False,
     strip_structural_noise: bool = True,
-    apply_df_filter: bool = True,
+    apply_df_filter: bool = False,
     max_df_ratio: float = 0.85,
     compound_mode: str = "semantic",
     core_terms: Optional[Set[str]] = None,
     normalize_spacing: bool = True,
     override_stopwords: bool = False,
-) -> Tuple[Counter, List[List[str]]]:
+    return_details: bool = False,
+) -> Any:
     """
     유형 A 데이터를 받아 4단계 스마트 노이즈 필터링 하네스,
     복합명사 의미 단위 분리 및 띄어쓰기 정규화, 정확한 토큰 기반 동의어 치환을 적용한
     (단어 빈도 카운터, 문서별 토큰 리스트)를 반환합니다.
-    - replacement_map: 사용자가 선택한 동의어 규칙만 정확한 토큰 완전 일치로 적용 (기본값: 없음)
-    - compound_mode: 'semantic'(의미 단위 분리), 'combine'(원형 0-Gap 결합), 'split'(형태소 단위)
-    - normalize_spacing: '기초 학력' ↔ '기초학력' 띄어쓰기 변형 자동 정규화
+    return_details=True 시 (counter, doc_tokens, aligned_raw_docs, prep_details)를 반환하여
+    원문 문서와 토큰 리스트의 1:1 인덱스 정렬 및 전처리 투명성 통계를 보장합니다.
     """
     prep = get_korean_preprocessor()
 
     if isinstance(data, str):
-        lines = [line.strip() for line in data.splitlines() if line.strip()]
+        orig_lines = [line.strip() for line in data.splitlines() if line.strip()]
         full_text = data
     elif isinstance(data, pd.DataFrame):
         if text_column and text_column in data.columns:
-            lines = data[text_column].dropna().astype(str).tolist()
+            orig_lines = [str(x).strip() for x in data[text_column].dropna() if str(x).strip()]
         else:
             obj_cols = [c for c in data.columns if data[c].dtype == "object" or pd.api.types.is_string_dtype(data[c])]
-            lines = data[obj_cols[0]].dropna().astype(str).tolist() if obj_cols else data.astype(str).values.flatten().tolist()
-        full_text = "\n".join(lines)
+            raw_iter = data[obj_cols[0]].dropna() if obj_cols else data.astype(str).values.flatten()
+            orig_lines = [str(x).strip() for x in raw_iter if str(x).strip()]
+        full_text = "\n".join(orig_lines)
     else:
         raise TypeError("데이터는 str 또는 pd.DataFrame 형식이어야 합니다.")
 
-    # 1단계 구조적 노이즈(URL, 이메일, 기자/날짜 등) 소거 적용
-    if strip_structural_noise:
-        lines = [clean_structural_noise(l) for l in lines]
-        lines = [l for l in lines if l and l.strip()]
+    # 원문(orig_line)과 정제 텍스트(cleaned_line)를 1:1 쌍으로 유지
+    line_pairs: List[Tuple[str, str]] = []
+    for orig_l in orig_lines:
+        cl = clean_structural_noise(orig_l) if strip_structural_noise else orig_l
+        if cl and cl.strip():
+            line_pairs.append((orig_l, cl.strip()))
 
     # 1. 1차 어휘 수집 (코퍼스 내 2회 이상 등장하는 2~4음절 고빈도 복합명사 자동 발굴)
     active_core_terms: Set[str] = {t.strip() for t in (core_terms or set()) if t and len(t.strip()) >= 2}
     temp_tokens: List[str] = []
     if compound_mode == "semantic" or normalize_spacing or auto_normalize:
         raw_scan_counter = Counter()
-        for line in lines:
-            if line:
-                r = prep.extract_keywords_and_ngrams(
-                    line,
-                    min_word_len=min_length,
-                    custom_stopwords=stopwords,
-                    compound_mode="combine",
-                    normalize_spacing=False,
-                    override_stopwords=override_stopwords,
-                )
-                temp_tokens.extend(r["tokens"])
-                raw_scan_counter.update(r["tokens"])
-        # 코퍼스에서 2회 이상 등장한 2~4음절 단어를 핵심 의미 단위로 자동 등록
+        for _, cl in line_pairs:
+            r = prep.extract_keywords_and_ngrams(
+                cl,
+                min_word_len=min_length,
+                custom_stopwords=stopwords,
+                compound_mode="combine",
+                normalize_spacing=False,
+                override_stopwords=override_stopwords,
+            )
+            temp_tokens.extend(r["tokens"])
+            raw_scan_counter.update(r["tokens"])
         for tok, cnt in raw_scan_counter.items():
             if cnt >= 2 and 2 <= len(tok) <= 4:
                 active_core_terms.add(tok)
 
-    # 2. 정확한 토큰 치환 맵 구성 (auto_normalize는 명시적 요청 시에만 기호/괄호 변형 적용)
+    # 2. 정확한 토큰 치환 맵 구성
     final_rep_map = dict(replacement_map or {})
     if auto_normalize:
         auto_map = build_automatic_normalization_map(list(set(temp_tokens)), raw_text=full_text)
@@ -830,15 +863,16 @@ def process_raw_text(
             if k not in final_rep_map:
                 final_rep_map[k] = v
 
-    # 3. 최종 토큰화, 복합명사 분리, 불용어 일괄 제거 및 수렴 집계
+    # 3. 최종 토큰화, 복합명사 분리, 불용어 일괄 제거 및 1:1 원문 정렬
     counter = Counter()
     doc_tokens: List[List[str]] = []
+    aligned_raw_docs: List[str] = []
+    removed_stopwords_total = Counter()
+    applied_synonyms_total = Counter()
 
-    for line in lines:
-        if not line:
-            continue
+    for orig_l, cl in line_pairs:
         res = prep.extract_keywords_and_ngrams(
-            line,
+            cl,
             min_word_len=min_length,
             custom_stopwords=stopwords,
             replacement_map=final_rep_map,
@@ -847,20 +881,37 @@ def process_raw_text(
             normalize_spacing=normalize_spacing,
             override_stopwords=override_stopwords,
         )
+        removed_stopwords_total.update(res.get("removed_stopwords", {}))
+        applied_synonyms_total.update(res.get("applied_synonyms", {}))
         line_tokens = res["tokens"]
         if line_tokens:
             doc_tokens.append(line_tokens)
+            aligned_raw_docs.append(orig_l)
             counter.update(line_tokens)
 
     # 4단계 통계적 배경어(Max-DF Outlier) 필터링 (3문서 이상인 경우)
+    outlier_stops: Set[str] = set()
     if apply_df_filter and len(doc_tokens) >= 3:
-        doc_tokens, outlier_stops = filter_document_frequency_outliers(
+        filtered_docs, outlier_stops = filter_document_frequency_outliers(
             doc_tokens, max_df_ratio=max_df_ratio
         )
         if outlier_stops:
+            # DF 필터 후 빈 문서가 된 경우 원문 리스트에서도 함께 제외하여 1:1 정렬 유지
+            paired_final = [(d, r) for d, r in zip(filtered_docs, aligned_raw_docs) if d]
+            doc_tokens = [p[0] for p in paired_final]
+            aligned_raw_docs = [p[1] for p in paired_final]
             counter = Counter()
             for doc in doc_tokens:
                 counter.update(doc)
+
+    if return_details:
+        prep_details = {
+            "removed_stopwords": removed_stopwords_total,
+            "outlier_stops": sorted(list(outlier_stops)),
+            "applied_synonyms": applied_synonyms_total,
+            "auto_core_terms_count": len(active_core_terms),
+        }
+        return counter, doc_tokens, aligned_raw_docs, prep_details
 
     return counter, doc_tokens
 
