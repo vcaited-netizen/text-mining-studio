@@ -217,6 +217,9 @@ else:
 if file_key != st.session_state.last_file_key:
     st.session_state.last_file_key = file_key
     st.session_state.analysis_started = False
+    st.session_state.report_data = {}
+    st.session_state.report_charts = {}
+    st.session_state.all_generated_charts = {}
     st.session_state.lda_optimal_res = None
     st.session_state.lda_optimal_k = None
     st.session_state.network_results = None
@@ -905,8 +908,8 @@ with tab5:
         """
         <div class="export-box">
             <b>💼 분석 종합 결과물 다운로드 안내</b><br>
-            • <b>다중 워크시트 서식화 엑셀 (.xlsx)</b>: <code>[단어빈도_TFIDF]</code>, <code>[연어분석_Ngram]</code>, <code>[토픽모델링_LDA]</code>, <code>[네트워크_중심성]</code>의 정형 데이터와 각 시트 <b><code>I3</code> 셀</b>에 차트 이미지가 임베딩된 전문 보고서<br>
-            • <b>시각화 차트 일괄 패키지 (.zip)</b>: 워드클라우드, N-gram 차트, 토픽 비교 차트, 네트워크 3종 등 전체 고해상도(200 DPI) 이미지 일괄 압축
+            • <b>다중 워크시트 서식화 엑셀 (.xlsx)</b>: <code>[단어빈도_TFIDF]</code>, <code>[연어분석_Ngram]</code>, <code>[토픽모델링_LDA]</code>, <code>[네트워크_중심성]</code>의 정형 데이터와 <b>사이트에서 생성된 모든 시각화 이미지(워드클라우드 2종, TOP 15/100·파레토 곡선, 2·3·4-gram, LDA 분포, 네트워크 3종 등)</b>가 각 시트 우측에 누락 없이 모두 삽입된 완성형 보고서<br>
+            • <b>시각화 차트 일괄 패키지 (.zip)</b>: 생성된 전체 고해상도(200 DPI) PNG 이미지 일괄 압축
         </div>
         """,
         unsafe_allow_html=True,
@@ -917,14 +920,15 @@ with tab5:
     with btn_col1:
         st.markdown("#### 📊 1. 종합 서식화 엑셀 리포트")
         if st.button("🚀 종합 서식화 엑셀 리포트 생성 (.xlsx)", use_container_width=True):
-            with st.spinner("다중 시트 서식화 및 차트 이미지를 각 시트 I3 셀에 삽입 중입니다..."):
+            with st.spinner("다중 시트 서식화 및 생성된 모든 차트 이미지를 각 시트에 삽입 중입니다..."):
                 excel_bytes = export_full_text_mining_report(
                     st.session_state.report_data,
                     st.session_state.report_charts,
                     chart_cell="I3",
+                    all_charts_dict=st.session_state.all_generated_charts,
                 )
                 plt.close('all')
-                st.success("✅ 서식화 엑셀 리포트 생성이 완료되었습니다!")
+                st.success(f"✅ 서식화 엑셀 리포트 생성 완료! (총 {len(st.session_state.all_generated_charts)}종의 차트 이미지 모두 포함)")
                 st.download_button(
                     label="📥 종합 엑셀 리포트 다운로드 (.xlsx)",
                     data=excel_bytes.getvalue(),
